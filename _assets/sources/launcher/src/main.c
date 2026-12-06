@@ -1312,10 +1312,12 @@ static void draw_tabs(void)
         draw_text(F_TAB, TAB_NAMES[i], ix + ICON_SM + TAB_ICON_GAP, 48 - font_height(F_TAB) / 2.0f, c, ALIGN_LEFT, 0);
         x += w + TAB_GAP;
     }
-    fill_rrect(MARGIN, 30, 36, 36, 10, C_TRACK);
-    draw_text(F_TAB, "L", MARGIN + 18, 48 - font_height(F_TAB) / 2.0f, C_SECOND, ALIGN_CENTER, 0);
-    fill_rrect(MARGIN + 44, 30, 36, 36, 10, C_TRACK);
-    draw_text(F_TAB, "R", MARGIN + 62, 48 - font_height(F_TAB) / 2.0f, C_SECOND, ALIGN_CENTER, 0);
+    /* Shoulder hints sit on either side of the tab bar, like the buttons. */
+    float lx = (W - total) / 2 - 6 - 12 - 36, rx = (W + total) / 2 + 6 + 12;
+    fill_rrect(lx, 30, 36, 36, 10, C_TRACK);
+    draw_text(F_TAB, "L", lx + 18, 48 - font_height(F_TAB) / 2.0f, C_SECOND, ALIGN_CENTER, 0);
+    fill_rrect(rx, 30, 36, 36, 10, C_TRACK);
+    draw_text(F_TAB, "R", rx + 18, 48 - font_height(F_TAB) / 2.0f, C_SECOND, ALIGN_CENTER, 0);
 }
 
 static void draw_empty(const char *msg)
