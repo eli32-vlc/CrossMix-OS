@@ -24,7 +24,13 @@
     X(DOWNLOAD, "download") X(SAILBOAT, "sailboat") X(ROTATE_CCW, "rotate-ccw")   \
     X(IMAGE_DOWN, "image-down") X(VIDEO, "video") X(CAMERA, "camera")             \
     X(LIGHTBULB, "lightbulb") X(TERMINAL, "square-terminal") X(DICES, "dices")    \
-    X(APP_WINDOW, "app-window")
+    X(APP_WINDOW, "app-window") X(VOLUME, "volume-2") X(VIBRATE, "vibrate")       \
+    X(KEYTONE, "keyboard-music") X(PALETTE, "palette") X(LANGUAGES, "languages")  \
+    X(CLOCK, "clock") X(GLOBE, "globe") X(RADIO_TOWER, "radio-tower")             \
+    X(KEY_ROUND, "key-round") X(INFO, "info") X(MOON, "moon") X(CPU, "cpu")       \
+    X(MEMORY, "memory-stick") X(HARD_DRIVE, "hard-drive") X(TIMER, "timer")       \
+    X(SCAN, "scan-search") X(JOYSTICK, "joystick") X(GAUGE, "gauge")              \
+    X(CALENDAR, "calendar")
 
 typedef enum {
 #define ICON_ENUM(id, name) ICON_##id,

@@ -9,6 +9,8 @@ typedef enum { PAD_NONE, PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT, PAD_A, PAD_B, PA
  * (desktop builds use the SDL keyboard instead). */
 int input_open(void);
 /* Collect presses (including auto-repeat for the d-pad) into out[]; returns count. */
+/* Percent of stick travel ignored around the centre (RetroArch's analog dead zone). */
+void input_set_deadzone(int pct);
 int input_poll(Uint32 now_ms, Button *out, int max);
 /* Feed an SDL keyboard event (desktop builds). */
 void input_sdl_key(const SDL_KeyboardEvent *e, Uint32 now_ms);

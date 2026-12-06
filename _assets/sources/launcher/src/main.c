@@ -15,11 +15,16 @@
 #include "input.h"
 
 #include <SDL2/SDL.h>
+#include "cJSON.h"
+#include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -123,16 +128,47 @@ static struct {
 } search;
 
 /* Native Wi-Fi, Bluetooth and Display pages inside the Settings tab. */
-enum { PAGE_NONE, PAGE_WIFI, PAGE_BT, PAGE_DISPLAY };
-static const char *PAGE_TITLES[] = {"", "Wi-Fi", "Bluetooth", "Display"};
+enum { PAGE_NONE, PAGE_WIFI, PAGE_BT, PAGE_FORM };
+static const char *PAGE_TITLES[] = {"", "Wi-Fi", "Bluetooth", ""};
 static const char *DISP_NAMES[DISP_COUNT] = {"Brightness", "Color brightness", "Contrast", "Saturation"};
 static const IconId DISP_ICONS[DISP_COUNT] = {ICON_SUN, ICON_SUN_DIM, ICON_CONTRAST, ICON_DROPLET};
 static struct {
     int page, open;     /* page stays set while it slides out */
     int autoscan;       /* Bluetooth: scan once the manager is ready */
     List list;
-    Spring a, toggle, disp[DISP_COUNT];
+    Spring a, toggle;
 } pg;
+
+/* Native settings pages and the Scraper and Boot Logo apps: rows of sliders,
+ * switches, choices, single-choice pickers, links to sub-pages and actions. */
+enum { R_SLIDER, R_SWITCH, R_CHOICE, R_INFO, R_PICK, R_LINK, R_ACTION };
+enum { SRC_NONE, SRC_PREF, SRC_DISP, SRC_SCRAPER };
+enum { F_DISPLAY, F_SOUND, F_CONTROLS, F_TIME, F_TZ, F_HOTSPOT, F_SSH, F_ABOUT,
+       F_THEMES, F_LANG, F_SCRAPER, F_MEDIA, F_REGION, F_BOOTLOGO };
+static const char *FORM_TITLES[] = {"Display", "Sound", "Controls", "Date & Time", "Time Zone", "Hotspot",
+                                    "SSH", "About", "Themes", "Language", "Scraper", "Media Type", "Region",
+                                    "Boot Logo"};
+static const int DIM_OPTS[] = {120, 300, 600, 900, 1800, DIM_NEVER};
+static const char *const DIM_NAMES[] = {"2 minutes", "5 minutes", "10 minutes", "15 minutes", "30 minutes", "Never"};
+typedef struct {
+    int kind, src, id, icon;    /* icon: IconId + 1, 0 none */
+    int v, lo, hi, step, checked;
+    const int *opts;
+    const char *const *optn;
+    int nopts;
+    char label[96], value[96];
+    char *arg, *img;
+    Spring s;
+} Row;
+static struct {
+    int form, n, cap, art;
+    char arg[256];
+    Row *v;
+} fm;
+static struct { int form, focus; char arg[256]; } fstack[8];
+static int fdepth;
+static void form_build(int keep);
+static void form_open(int form, Uint32 now);
 
 /* Wi-Fi password entry, sharing the search keyboard. */
 static struct {
@@ -469,6 +505,29 @@ static int is_system_tools(const Item *app)
     return n >= sn && !strcmp(app->path + n - sn, suffix);
 }
 
+static const struct { const char *path; int form; } SETTINGS_FORMS[] = {
+    {"@display", F_DISPLAY}, {"@sound", F_SOUND}, {"@controls", F_CONTROLS}, {"@themes", F_THEMES},
+    {"@lang", F_LANG}, {"@time", F_TIME}, {"@hotspot", F_HOTSPOT}, {"@ssh", F_SSH}, {"@about", F_ABOUT}};
+
+static void settings_page(const char *path, Uint32 now)
+{
+    if (!strcmp(path, "@wifi") || !strcmp(path, "@bt")) {
+        page_open(path[1] == 'w' ? PAGE_WIFI : PAGE_BT, now);
+        return;
+    }
+    for (size_t i = 0; i < sizeof SETTINGS_FORMS / sizeof SETTINGS_FORMS[0]; i++)
+        if (!strcmp(path, SETTINGS_FORMS[i].path))
+            form_open(SETTINGS_FORMS[i].form, now);
+}
+
+/* Apps with their own native screen instead of a launch script. */
+static int app_form(const Item *it)
+{
+    const char *b = strrchr(it->path, '/');
+    b = b ? b + 1 : it->path;
+    return !strcmp(b, "Scraper") ? F_SCRAPER : !strcmp(b, "BootLogo") ? F_BOOTLOGO : -1;
+}
+
 static void activate(Uint32 now)
 {
     ItemList *items = NULL;
@@ -485,7 +544,7 @@ static void activate(Uint32 now)
         } else if (tab == TAB_SETTINGS && !strcmp(it->path, "@refresh")) {
             refresh_games(now);
         } else if (tab == TAB_SETTINGS && it->path[0] == '@') {
-            page_open(it->path[1] == 'w' ? PAGE_WIFI : it->path[1] == 'b' ? PAGE_BT : PAGE_DISPLAY, now);
+            settings_page(it->path, now);
         } else if (tab == TAB_SETTINGS) {
             if (it->launch && launch_app(it) == 0) start_exit();
             else show_toast("Could not open this", now);
@@ -507,6 +566,8 @@ static void activate(Uint32 now)
     } else if (is_system_tools(&apps.v[g->focus])) {
         set_tab(TAB_SETTINGS);
         open_tools(now);
+    } else if (app_form(&apps.v[g->focus]) >= 0) {
+        form_open(app_form(&apps.v[g->focus]), now);
     } else if (launch_app(&apps.v[g->focus]) == 0) {
         start_exit();
     } else {
@@ -831,6 +892,10 @@ static void settings_refresh(void)
         } else if (!strcmp(it->path, "@bt")) {
             const BtDev *d = bt_connected();
             set_sub(it, !sys.bt_on ? "Off" : d ? d->name : "On");
+        } else if (!strcmp(it->path, "@hotspot")) {
+            set_sub(it, sys.pref[PREF_HOSTAP] ? "On" : "Off");
+        } else if (!strcmp(it->path, "@ssh")) {
+            set_sub(it, sys.pref[PREF_SSH] ? "On" : "Off");
         }
     }
 }
@@ -840,7 +905,7 @@ static int page_rows(void)
     switch (pg.page) {
     case PAGE_WIFI: return 1 + (sys.wifi_on ? sys.nnets : 0);
     case PAGE_BT: return 1 + (sys.bt_on ? sys.ndevs : 0);
-    case PAGE_DISPLAY: return DISP_COUNT;
+    case PAGE_FORM: return fm.n;
     default: return 0;
     }
 }
@@ -859,6 +924,8 @@ static void page_sync(const char *key)
     settings_refresh();
     if (!pg.page)
         return;
+    if (pg.page == PAGE_FORM)
+        form_build(1);
     pg.list.n = page_rows();
     if (key[0]) {
         int nr = pg.page == PAGE_WIFI ? sys.nnets : sys.ndevs;
@@ -870,8 +937,6 @@ static void page_sync(const char *key)
         pg.list.focus = pg.list.n - 1;
     list_follow(&pg.list, list_vis());
     spring_set(&pg.toggle, (float)(pg.page == PAGE_WIFI ? sys.wifi_on : sys.bt_on));
-    for (int i = 0; i < DISP_COUNT; i++)
-        spring_set(&pg.disp[i], (float)sys.disp[i]);
     if (pg.open && pg.page == PAGE_BT && pg.autoscan && sys.bt_ready) {
         pg.autoscan = 0;
         if (bt_scan(1, sysmsg, sizeof sysmsg) != 0)
@@ -892,8 +957,6 @@ static void page_open(int page, Uint32 now)
     list_init(&pg.list, page_rows());
     spring_set(&pg.a, 1);
     spring_snap(&pg.toggle, (float)(page == PAGE_WIFI ? sys.wifi_on : sys.bt_on));
-    for (int i = 0; i < DISP_COUNT; i++)
-        spring_snap(&pg.disp[i], (float)sys.disp[i]);
     if (page == PAGE_WIFI && sys.wifi_ready)
         sys_result(wifi_scan(sysmsg, sizeof sysmsg), now);
     pg.autoscan = page == PAGE_BT;
@@ -963,8 +1026,596 @@ static void pw_handle(Button b, Uint32 now)
     }
 }
 
+
+/* ---------- native settings pages ---------- */
+
+static Row *row_add(int kind, int icon, const char *label)
+{
+    if (fm.n == fm.cap) {
+        fm.cap = fm.cap ? fm.cap * 2 : 16;
+        fm.v = realloc(fm.v, sizeof(Row) * (size_t)fm.cap);
+    }
+    Row *r = &fm.v[fm.n++];
+    memset(r, 0, sizeof *r);
+    r->kind = kind;
+    r->icon = icon;
+    snprintf(r->label, sizeof r->label, "%s", label);
+    return r;
+}
+
+static Row *row_pref(int kind, int icon, const char *label, int id, int step)
+{
+    Row *r = row_add(kind, icon, label);
+    r->src = SRC_PREF;
+    r->id = id;
+    r->v = sys.pref[id];
+    r->lo = PREF_MIN[id];
+    r->hi = PREF_MAX[id];
+    r->step = step;
+    return r;
+}
+
+static Row *row_info(int icon, const char *label, const char *value)
+{
+    Row *r = row_add(R_INFO, icon, label);
+    snprintf(r->value, sizeof r->value, "%.95s", value);
+    return r;
+}
+
+static void rows_free(void)
+{
+    for (int i = 0; i < fm.n; i++) {
+        free(fm.v[i].arg);
+        free(fm.v[i].img);
+    }
+    fm.n = 0;
+}
+
+static int name_cmp(const void *a, const void *b) { return strcasecmp(*(char *const *)a, *(char *const *)b); }
+
+/* Sorted entry names of a folder, skipping dot files; dirs_only: 1 folders, 0 files, -1 both. */
+static int dir_names(const char *dir, int dirs_only, char ***out)
+{
+    *out = NULL;
+    DIR *d = opendir(dir);
+    if (!d)
+        return 0;
+    int n = 0, cap = 0;
+    struct dirent *de;
+    while ((de = readdir(d))) {
+        if (de->d_name[0] == '.')
+            continue;
+        if (dirs_only >= 0) {
+            char *p = strfmt("%s/%s", dir, de->d_name);
+            struct stat st;
+            int isdir = stat(p, &st) == 0 && S_ISDIR(st.st_mode);
+            free(p);
+            if (isdir != dirs_only)
+                continue;
+        }
+        if (n == cap) {
+            cap = cap ? cap * 2 : 32;
+            *out = realloc(*out, sizeof(char *) * (size_t)cap);
+        }
+        (*out)[n++] = strdup(de->d_name);
+    }
+    closedir(d);
+    if (n)
+        qsort(*out, (size_t)n, sizeof(char *), name_cmp);
+    return n;
+}
+
+static void names_free(char **v, int n)
+{
+    for (int i = 0; i < n; i++)
+        free(v[i]);
+    free(v);
+}
+
+static int ends_with(const char *s, const char *suf)
+{
+    size_t a = strlen(s), b = strlen(suf);
+    return a >= b && !strcmp(s + a - b, suf);
+}
+
+static char *json_file_str(const char *path, const char *key)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return NULL;
+    char buf[8192];
+    size_t len = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    buf[len] = 0;
+    cJSON *j = cJSON_Parse(buf);
+    cJSON *v = cJSON_GetObjectItem(j, key);
+    char *s = cJSON_IsString(v) ? strdup(v->valuestring) : NULL;
+    cJSON_Delete(j);
+    return s;
+}
+
+#define SCRAPER_MENU "Apps/Scraper/Menu"
+
+static void build_time(void)
+{
+    row_pref(R_SWITCH, ICON_CLOCK + 1, "24-hour clock", PREF_CLOCK24, 1);
+    row_pref(R_SWITCH, ICON_GLOBE + 1, "Network time", PREF_NTP, 1);
+    Row *r = row_add(R_LINK, ICON_CALENDAR + 1, "Time zone");
+    snprintf(r->value, sizeof r->value, "%s", sys.tz[0] ? sys.tz : "UTC");
+    r->id = F_TZ;
+    r->arg = strdup("");
+}
+
+static void build_tz(void)
+{
+    char *dir = strfmt("%s/%s", sys_path("/usr/share/zoneinfo"), fm.arg);
+    char **v;
+    int n = dir_names(dir, -1, &v);
+    for (int i = 0; i < n; i++) {
+        /* Region folders and zone files start upper case; posix/, right/ and the tables don't. */
+        if (!isupper((unsigned char)v[i][0]) || strchr(v[i], '.'))
+            continue;
+        char *rel = fm.arg[0] ? strfmt("%s/%s", fm.arg, v[i]) : strdup(v[i]);
+        char *p = strfmt("%s/%s", dir, v[i]);
+        struct stat st;
+        int isdir = stat(p, &st) == 0 && S_ISDIR(st.st_mode);
+        free(p);
+        Row *r = row_add(isdir ? R_LINK : R_PICK, 0, v[i]);
+        for (char *c = r->label; *c; c++)
+            if (*c == '_') *c = ' ';
+        r->id = F_TZ;
+        r->arg = rel;
+        r->checked = !isdir && !strcmp(rel, sys.tz);
+    }
+    names_free(v, n);
+    free(dir);
+}
+
+static void build_themes(void)
+{
+    char *dir = strfmt("%s/Themes", sd_root());
+    char **v;
+    int n = dir_names(dir, 1, &v);
+    for (int i = 0; i < n; i++) {
+        char *cfg = strfmt("%s/%s/config.json", dir, v[i]);
+        char *name = json_file_str(cfg, "name"), *prev = json_file_str(cfg, "preview");
+        Row *r = row_add(R_PICK, 0, name ? name : v[i]);
+        r->arg = strfmt("%s/%s/", dir, v[i]);
+        r->img = strfmt("%s/%s/%s", dir, v[i], prev ? prev : "preview.png");
+        r->checked = !strcmp(r->arg, sys.theme);
+        free(name);
+        free(prev);
+        free(cfg);
+    }
+    names_free(v, n);
+    free(dir);
+}
+
+static void build_lang(void)
+{
+    const char *dir = sys_path("/usr/trimui/res/lang");
+    char **v;
+    int n = dir_names(dir, 0, &v);
+    for (int i = 0; i < n; i++) {
+        if (!ends_with(v[i], ".lang"))
+            continue;
+        char *p = strfmt("%s/%s", dir, v[i]);
+        char *name = json_file_str(p, "lang");
+        free(p);
+        /* The UI font has no CJK glyphs: name those languages in English. */
+        static const char *const CJK[][2] = {{"ch.lang", "Chinese (Simplified)"}, {"cht.lang", "Chinese (Traditional)"},
+                                             {"jp.lang", "Japanese"}, {"ko.lang", "Korean"}};
+        for (size_t k = 0; k < sizeof CJK / sizeof CJK[0]; k++)
+            if (!strcmp(v[i], CJK[k][0])) {
+                free(name);
+                name = strdup(CJK[k][1]);
+            }
+        Row *r = row_add(R_PICK, 0, name ? name : v[i]);
+        r->arg = strdup(v[i]);
+        r->checked = !strcmp(v[i], sys.lang);
+        free(name);
+    }
+    names_free(v, n);
+}
+
+static void build_scraper(void)
+{
+    char cur[64], *dir, **v;
+    Row *r = row_add(R_ACTION, ICON_SCAN + 1, "Scrape all");
+    r->arg = strfmt("%s/" SCRAPER_MENU "/\xC2\xB0 Scrape all.launch", sd_root());
+    scraper_get("Screenscraper_MediaType", cur, sizeof cur);
+    r = row_add(R_LINK, ICON_IMAGE + 1, "Media type");
+    r->id = F_MEDIA;
+    snprintf(r->value, sizeof r->value, "%s", cur);
+    dir = strfmt("%s/" SCRAPER_MENU "/Configuration##Media Type (value)", sd_root());
+    int n = dir_names(dir, 0, &v);
+    for (int i = 0; i < n; i++) {
+        char *o = strchr(v[i], '('), *c = strrchr(v[i], ')');
+        if (!strncmp(v[i], cur, strlen(cur)) && v[i][strlen(cur)] == ' ' && o && c > o)
+            snprintf(r->value, sizeof r->value, "%.*s", (int)(c - o - 1), o + 1);
+    }
+    names_free(v, n);
+    free(dir);
+    scraper_get("Screenscraper_Region", cur, sizeof cur);
+    r = row_add(R_LINK, ICON_GLOBE + 1, "Region");
+    r->id = F_REGION;
+    snprintf(r->value, sizeof r->value, "%s", cur);
+    dir = strfmt("%s/" SCRAPER_MENU, sd_root());
+    char **cont;
+    int nc = dir_names(dir, 1, &cont);
+    for (int k = 0; k < nc; k++) {
+        if (strncmp(cont[k], "Region (value)##", 16))
+            continue;
+        char *sub = strfmt("%s/%s", dir, cont[k]);
+        n = dir_names(sub, 0, &v);
+        for (int i = 0; i < n; i++) {
+            char *sep = strstr(v[i], " - ");
+            if (sep && (size_t)(sep - v[i]) == strlen(cur) && !strncmp(v[i], cur, strlen(cur)))
+                snprintf(r->value, sizeof r->value, "%.*s", (int)strcspn(sep + 3, "."), sep + 3);
+        }
+        names_free(v, n);
+        free(sub);
+    }
+    names_free(cont, nc);
+    free(dir);
+    scraper_get("ScrapeInBackground", cur, sizeof cur);
+    r = row_add(R_SWITCH, ICON_MOON + 1, "Scrape in background");
+    r->src = SRC_SCRAPER;
+    r->v = !strcmp(cur, "true");
+    r->hi = 1;
+    for (int i = 0; i < emus.n; i++) {
+        const Emu *e = &emus.v[i];
+        r = row_add(R_ACTION, ICON_GAMEPAD_2 + 1, e->label);
+        r->arg = strdup(e->name);
+        snprintf(r->value, sizeof r->value, "%d %s", e->count, e->count == 1 ? "game" : "games");
+    }
+}
+
+static void build_media(void)
+{
+    char cur[64], **v;
+    scraper_get("Screenscraper_MediaType", cur, sizeof cur);
+    char *dir = strfmt("%s/" SCRAPER_MENU "/Configuration##Media Type (value)", sd_root());
+    int n = dir_names(dir, 0, &v);
+    for (int i = 0; i < n; i++) {
+        char *o = strchr(v[i], '('), *c = strrchr(v[i], ')');
+        if (!ends_with(v[i], ".sh") || !o || c < o)
+            continue;
+        char label[96];
+        snprintf(label, sizeof label, "%.*s", (int)(c - o - 1), o + 1);
+        Row *r = row_add(R_PICK, 0, label);
+        r->arg = strndup(v[i], strcspn(v[i], " "));
+        r->checked = !strcmp(r->arg, cur);
+    }
+    names_free(v, n);
+    free(dir);
+}
+
+static int row_cmp(const void *a, const void *b) { return strcasecmp(((const Row *)a)->label, ((const Row *)b)->label); }
+
+static void build_region(void)
+{
+    char cur[64], **cont, **v;
+    scraper_get("Screenscraper_Region", cur, sizeof cur);
+    char *dir = strfmt("%s/" SCRAPER_MENU, sd_root());
+    int nc = dir_names(dir, 1, &cont);
+    for (int k = 0; k < nc; k++) {
+        if (strncmp(cont[k], "Region (value)##", 16))
+            continue;
+        char *sub = strfmt("%s/%s", dir, cont[k]);
+        int n = dir_names(sub, 0, &v);
+        for (int i = 0; i < n; i++) {
+            char *sep = strstr(v[i], " - ");
+            if (!sep || !ends_with(v[i], ".sh"))
+                continue;
+            char label[96];
+            snprintf(label, sizeof label, "%.*s", (int)strcspn(sep + 3, "."), sep + 3);
+            Row *r = row_add(R_PICK, 0, label);
+            r->arg = strndup(v[i], (size_t)(sep - v[i]));
+            r->checked = !strcmp(r->arg, cur);
+        }
+        names_free(v, n);
+        free(sub);
+    }
+    names_free(cont, nc);
+    free(dir);
+    qsort(fm.v, (size_t)fm.n, sizeof(Row), row_cmp);
+}
+
+static void build_bootlogo(void)
+{
+    char *dir = strfmt("%s/Apps/BootLogo/Images_1280x720", sd_root()), **v;
+    int n = dir_names(dir, 0, &v);
+    for (int i = 0; i < n; i++) {
+        if (!ends_with(v[i], ".bmp"))
+            continue;
+        char label[96];
+        snprintf(label, sizeof label, "%.*s", (int)(strlen(v[i]) - 4), v[i]);
+        Row *r = row_add(R_PICK, 0, !strncmp(label, "- ", 2) ? label + 2 : label);
+        r->arg = strfmt("%s/%s", dir, v[i]);
+        char *thumb = strfmt("%s/Apps/BootLogo/Thumbnails/%s.png", sd_root(), label);
+        if (access(thumb, R_OK) == 0) {
+            r->img = thumb;
+        } else {
+            free(thumb);
+            r->img = strdup(r->arg);
+        }
+    }
+    names_free(v, n);
+    free(dir);
+}
+
+static void form_build(int keep)
+{
+    int old_n = fm.n;
+    Spring old[64];
+    for (int i = 0; i < old_n && i < 64; i++)
+        old[i] = fm.v[i].s;
+    rows_free();
+    fm.art = fm.form == F_THEMES || fm.form == F_BOOTLOGO;
+    switch (fm.form) {
+    case F_DISPLAY:
+        for (int i = 0; i < DISP_COUNT; i++) {
+            Row *r = row_add(R_SLIDER, DISP_ICONS[i] + 1, DISP_NAMES[i]);
+            r->src = SRC_DISP;
+            r->id = i;
+            r->v = sys.disp[i];
+            r->lo = DISP_MIN[i];
+            r->hi = DISP_MAX[i];
+            r->step = 1;
+        }
+        {
+            Row *r = row_pref(R_CHOICE, ICON_MOON + 1, "Sleep", PREF_DIMTIME, 1);
+            r->opts = DIM_OPTS;
+            r->optn = DIM_NAMES;
+            r->nopts = (int)(sizeof DIM_OPTS / sizeof DIM_OPTS[0]);
+        }
+        row_pref(R_SWITCH, ICON_LIGHTBULB + 1, "LED", PREF_LED_ON, 1);
+        if (sys.pref[PREF_LED_ON])
+            row_pref(R_SLIDER, ICON_SUN + 1, "LED brightness", PREF_LED, 1);
+        break;
+    case F_SOUND:
+        row_pref(R_SLIDER, ICON_VOLUME + 1, "Volume", PREF_VOLUME, 1);
+        row_pref(R_SLIDER, ICON_VIBRATE + 1, "Rumble", PREF_RUMBLE, 1);
+        row_pref(R_SWITCH, ICON_KEYTONE + 1, "Key tone", PREF_KEYTONE, 1);
+        break;
+    case F_CONTROLS:
+        row_pref(R_SLIDER, ICON_JOYSTICK + 1, "Stick dead zone", PREF_DEADZONE, 5);
+        row_pref(R_SLIDER, ICON_GAUGE + 1, "Stick sensitivity", PREF_SENSITIVITY, 10);
+        break;
+    case F_TIME: build_time(); break;
+    case F_TZ: build_tz(); break;
+    case F_HOTSPOT: {
+        row_pref(R_SWITCH, ICON_RADIO_TOWER + 1, "Hotspot", PREF_HOSTAP, 1);
+        char ssid[64], psk[64];
+        hostap_info(ssid, sizeof ssid, psk, sizeof psk);
+        row_info(ICON_WIFI + 1, "Network", ssid);
+        row_info(ICON_KEY_ROUND + 1, "Password", psk);
+        if (sys.pref[PREF_HOSTAP])
+            row_info(ICON_GLOBE + 1, "IP address", "192.168.0.18");
+        break;
+    }
+    case F_SSH:
+        row_pref(R_SWITCH, ICON_TERMINAL + 1, "SSH", PREF_SSH, 1);
+        if (sys.pref[PREF_SSH])
+            row_info(ICON_GLOBE + 1, "Address", wifi_connected() ? sys.wifi_ip : "Not connected");
+        break;
+    case F_ABOUT: {
+        char label[12][32], value[12][96];
+        static const IconId icons[] = {ICON_SMARTPHONE, ICON_INFO, ICON_INFO, ICON_CPU, ICON_MEMORY, ICON_HARD_DRIVE, ICON_TERMINAL};
+        int n = sys_about(label, value, 12);
+        for (int i = 0; i < n; i++)
+            row_info(i < 7 ? (int)icons[i] + 1 : 0, label[i], value[i]);
+        break;
+    }
+    case F_THEMES: build_themes(); break;
+    case F_LANG: build_lang(); break;
+    case F_SCRAPER: build_scraper(); break;
+    case F_MEDIA: build_media(); break;
+    case F_REGION: build_region(); break;
+    case F_BOOTLOGO: build_bootlogo(); break;
+    default: break;
+    }
+    for (int i = 0; i < fm.n; i++) {
+        Row *r = &fm.v[i];
+        float t = r->kind == R_SWITCH ? (float)r->v : (float)r->v;
+        if (keep && fm.n == old_n && i < 64) {
+            r->s = old[i];
+            spring_set(&r->s, t);
+        } else {
+            spring_snap(&r->s, t);
+        }
+    }
+    pg.list.n = fm.n;
+    if (pg.list.focus >= fm.n)
+        pg.list.focus = fm.n > 0 ? fm.n - 1 : 0;
+    list_follow(&pg.list, list_vis());
+}
+
+static void form_enter(int form, const char *arg, int focus)
+{
+    fm.form = form;
+    snprintf(fm.arg, sizeof fm.arg, "%s", arg ? arg : "");
+    fm.n = 0;
+    form_build(0);
+    list_init(&pg.list, fm.n);
+    pg.list.focus = focus >= 0 && focus < fm.n ? focus : 0;
+    for (int i = 0; focus < 0 && i < fm.n; i++)
+        if (fm.v[i].checked)
+            pg.list.focus = i;
+    list_follow(&pg.list, list_vis());
+    spring_snap(&pg.list.fy, (float)pg.list.focus);
+    spring_snap(&pg.list.scroll, pg.list.scroll.target);
+}
+
+static void page_open(int page, Uint32 now);
+
+static void form_open(int form, Uint32 now)
+{
+    fdepth = 0;
+    page_open(PAGE_FORM, now);
+    form_enter(form, "", -1);
+}
+
+static void form_push(int form, const char *arg)
+{
+    if (fdepth < (int)(sizeof fstack / sizeof fstack[0])) {
+        fstack[fdepth].form = fm.form;
+        fstack[fdepth].focus = pg.list.focus;
+        snprintf(fstack[fdepth].arg, sizeof fstack[fdepth].arg, "%s", fm.arg);
+        fdepth++;
+    }
+    form_enter(form, arg, -1);
+}
+
+static int form_pop(void)
+{
+    if (fdepth == 0)
+        return 0;
+    fdepth--;
+    form_enter(fstack[fdepth].form, fstack[fdepth].arg, fstack[fdepth].focus);
+    return 1;
+}
+
+static int row_apply(Row *r, int v)
+{
+    int rc = 0;
+    char b[8];
+    switch (r->src) {
+    case SRC_PREF:
+        rc = pref_set(r->id, v, sysmsg, sizeof sysmsg);
+        if (rc == 0 && r->id == PREF_DEADZONE)
+            input_set_deadzone(v);
+        break;
+    case SRC_DISP:
+        rc = disp_set(r->id, v, sysmsg, sizeof sysmsg);
+        break;
+    case SRC_SCRAPER:
+        snprintf(b, sizeof b, "%s", v ? "true" : "false");
+        if ((rc = scraper_set("ScrapeInBackground", b)) != 0)
+            snprintf(sysmsg, sizeof sysmsg, "Could not save the scraper settings");
+        break;
+    default: break;
+    }
+    return rc;
+}
+
+static void row_pick(Row *r, Uint32 now)
+{
+    int rc = 0;
+    switch (fm.form) {
+    case F_TZ: rc = tz_set(r->arg, sysmsg, sizeof sysmsg); break;
+    case F_THEMES: rc = theme_set(r->arg, sysmsg, sizeof sysmsg); break;
+    case F_LANG: rc = lang_set(r->arg, sysmsg, sizeof sysmsg); break;
+    case F_MEDIA: case F_REGION:
+        rc = scraper_set(fm.form == F_MEDIA ? "Screenscraper_MediaType" : "Screenscraper_Region", r->arg);
+        if (rc != 0)
+            snprintf(sysmsg, sizeof sysmsg, "Could not save the scraper settings");
+        break;
+    case F_BOOTLOGO: {
+        char *script = strfmt("%s/Emus/_BootLogo/launch.sh", sd_root());
+        rc = launch_tool(script, r->arg);
+        free(script);
+        if (rc == 0) {
+            start_exit();
+            return;
+        }
+        snprintf(sysmsg, sizeof sysmsg, "Could not start flashing");
+        break;
+    }
+    default: break;
+    }
+    if (rc != 0) {
+        show_toast(sysmsg, now);
+        return;
+    }
+    if (fm.form == F_TZ || fm.form == F_MEDIA || fm.form == F_REGION) {
+        form_pop();
+        if (fm.form == F_TZ)
+            while (form_pop() && fm.form == F_TZ) {}
+        form_build(1);
+    } else {
+        form_build(1);
+    }
+}
+
+static void form_handle(Button b, Uint32 now)
+{
+    if (fm.n == 0 && b != PAD_B && b != PAD_L && b != PAD_R)
+        return;
+    int f = pg.list.focus;
+    Row *r = fm.n ? &fm.v[f] : NULL;
+    switch (b) {
+    case PAD_UP: list_move(&pg.list, -1, list_vis()); break;
+    case PAD_DOWN: list_move(&pg.list, 1, list_vis()); break;
+    case PAD_B:
+        if (!form_pop())
+            page_close(now);
+        break;
+    case PAD_L: case PAD_R:
+        page_close(now);
+        set_tab(tab + (b == PAD_R ? 1 : -1));
+        break;
+    case PAD_LEFT: case PAD_RIGHT: {
+        int d = b == PAD_RIGHT ? 1 : -1, v;
+        if (r->kind == R_SLIDER) {
+            v = r->v + d * r->step;
+            v = v < r->lo ? r->lo : v > r->hi ? r->hi : v;
+        } else if (r->kind == R_SWITCH) {
+            v = d > 0;
+        } else if (r->kind == R_CHOICE) {
+            int k = 0;
+            while (k < r->nopts && r->opts[k] != r->v) k++;
+            k = k >= r->nopts ? 0 : k + d;
+            if (k < 0 || k >= r->nopts)
+                break;
+            v = r->opts[k];
+        } else {
+            break;
+        }
+        if (v != r->v) {
+            if (row_apply(r, v) != 0)
+                show_toast(sysmsg, now);
+            form_build(1);
+        }
+        break;
+    }
+    case PAD_A:
+        if (r->kind == R_SWITCH) {
+            if (row_apply(r, !r->v) != 0)
+                show_toast(sysmsg, now);
+            form_build(1);
+        } else if (r->kind == R_CHOICE) {
+            int k = 0;
+            while (k < r->nopts && r->opts[k] != r->v) k++;
+            if (row_apply(r, r->opts[(k + 1) % r->nopts]) != 0)
+                show_toast(sysmsg, now);
+            form_build(1);
+        } else if (r->kind == R_PICK) {
+            if (!r->checked || fm.form == F_BOOTLOGO)
+                row_pick(r, now);
+        } else if (r->kind == R_LINK) {
+            form_push(r->id, r->arg);
+        } else if (r->kind == R_ACTION) {
+            char *script = strfmt("%s/Emus/_Scraper/screenscraper.sh", sd_root());
+            int rc = launch_tool(script, r->arg);
+            free(script);
+            if (rc == 0)
+                start_exit();
+            else
+                show_toast("Could not start scraping", now);
+        }
+        break;
+    default: break;
+    }
+}
+
 static void page_handle(Button b, Uint32 now)
 {
+    if (pg.page == PAGE_FORM) {
+        form_handle(b, now);
+        return;
+    }
     int f = pg.list.focus;
     switch (b) {
     case PAD_UP: list_move(&pg.list, -1, list_vis()); break;
@@ -975,13 +1626,6 @@ static void page_handle(Button b, Uint32 now)
         set_tab(tab + (b == PAD_R ? 1 : -1));
         break;
     case PAD_LEFT: case PAD_RIGHT:
-        if (pg.page == PAGE_DISPLAY) {
-            int v = sys.disp[f] + (b == PAD_RIGHT ? 1 : -1);
-            if (v < DISP_MIN[f] || v > DISP_MAX[f])
-                break;
-            sys_result(disp_set(f, v, sysmsg, sizeof sysmsg), now);
-            spring_set(&pg.disp[f], (float)sys.disp[f]);
-        }
         break;
     case PAD_Y:
         if (pg.page == PAGE_WIFI && sys.wifi_ready)
@@ -997,8 +1641,6 @@ static void page_handle(Button b, Uint32 now)
         page_sync("");
         break;
     case PAD_A:
-        if (pg.page == PAGE_DISPLAY)
-            break;
         if (f == 0) {
             if (pg.page == PAGE_WIFI)
                 sys_result(wifi_set_enabled(!sys.wifi_on, sysmsg, sizeof sysmsg), now);
@@ -1251,7 +1893,9 @@ static void draw_status(void)
     time_t t = time(NULL);
     struct tm tm;
     localtime_r(&t, &tm);
-    strftime(buf, sizeof buf, "%H:%M", &tm);
+    strftime(buf, sizeof buf, sys.pref[PREF_CLOCK24] ? "%H:%M" : "%l:%M %p", &tm);
+    if (buf[0] == ' ')
+        memmove(buf, buf + 1, strlen(buf));
     float x = W - MARGIN;
     FILE *f = fopen("/sys/class/power_supply/axp2202-battery/capacity", "r");
     int cap = -1;
@@ -1481,8 +2125,115 @@ static IconId bt_icon(const BtDev *d)
     return ICON_BLUETOOTH;
 }
 
+static void draw_form(void)
+{
+    float x = MARGIN + gx, w = fm.art ? ART_X - MARGIN - 40 : W - 2.0f * MARGIN;
+    int vis = list_vis();
+    const char *title = FORM_TITLES[fm.form];
+    char tz_title[256];
+    if (fm.form == F_TZ && fm.arg[0]) {
+        const char *s = strrchr(fm.arg, '/');
+        snprintf(tz_title, sizeof tz_title, "%s", s ? s + 1 : fm.arg);
+        for (char *c = tz_title; *c; c++)
+            if (*c == '_') *c = ' ';
+        title = tz_title;
+    }
+    draw_text(F_TITLE, title, x, 96, CA(C_LABEL), ALIGN_LEFT, 900);
+    if (fm.n == 0) {
+        draw_empty(fm.form == F_BOOTLOGO ? "No boot logos found" : "Nothing here");
+    } else {
+        SDL_Rect clip = {0, CONTENT_Y - 8, W, CONTENT_H + 16};
+        SDL_RenderSetClipRect(R, &clip);
+        float hy = CONTENT_Y + (pg.list.fy.x - pg.list.scroll.x) * ROW_H;
+        fill_rrect(x, hy + 4, w, ROW_H - 8, 16, CA(C_ROW_F));
+        int first = (int)pg.list.scroll.x;
+        for (int i = first; i < fm.n && i <= first + vis + 1; i++) {
+            const Row *r = &fm.v[i];
+            float y = CONTENT_Y + (i - pg.list.scroll.x) * ROW_H, cy = y + ROW_H / 2.0f;
+            float iy = cy - ICON_SM / 2.0f, ty = cy - font_height(F_BODY) / 2.0f, sy = cy - font_height(F_SMALL) / 2.0f;
+            float near = clampf(1 - fabsf((float)i - pg.list.fy.x), 0, 1);
+            Col c = CA(col_mix(C_SECOND, C_LABEL, near));
+            float right = x + w - 20;
+            char num[32];
+            const char *detail = r->value;
+            if (r->kind == R_SLIDER) {
+                float frac = clampf((r->s.x - (float)r->lo) / (float)(r->hi - r->lo), 0, 1);
+                int pct = r->src == SRC_PREF && (r->id == PREF_DEADZONE || r->id == PREF_SENSITIVITY);
+                snprintf(num, sizeof num, pct ? "%d%%" : "%d", r->v);
+                draw_text(F_BODY, num, right, ty, c, ALIGN_RIGHT, 0);
+                float tw = 360, tx = right - 72 - tw;
+                fill_rrect(tx, cy - 3, tw, 6, 3, CA(C_CARD_F));
+                fill_rrect(tx, cy - 3, tw * frac, 6, 3, CA(C_ACCENT));
+                fill_rrect(tx + tw * frac - 12, cy - 12, 24, 24, 12, CA(C_LABEL));
+                right = tx - 24;
+                detail = "";
+            } else if (r->kind == R_SWITCH) {
+                draw_switch(right, cy, r->s.x);
+                right -= 52 + 24;
+                detail = "";
+            } else if (r->kind == R_CHOICE) {
+                int k = 0;
+                while (k < r->nopts && r->opts[k] != r->v) k++;
+                detail = k < r->nopts ? r->optn[k] : "";
+            } else if (r->kind == R_LINK) {
+                draw_icon(ICON_CHEVRON_RIGHT, x + w - 16 - ICON_SM, iy, ICON_SM, CA(C_TER));
+                right -= 30;
+            } else if (r->kind == R_PICK && r->checked) {
+                right -= ICON_SM;
+                draw_icon(ICON_CHECK, right, iy, ICON_SM, CA(C_ACCENT));
+                right -= 16;
+            }
+            if (detail[0]) {
+                draw_text(F_SMALL, detail, right, sy, CA(r->kind == R_INFO ? C_SECOND : C_TER), ALIGN_RIGHT, (int)(w / 2));
+                int dw = text_width(F_SMALL, detail);
+                right -= (dw < w / 2 ? dw : w / 2) + 24;
+            }
+            float lx = x + 20;
+            if (r->icon) {
+                draw_icon((IconId)(r->icon - 1), lx, iy, ICON_SM, c);
+                lx += ICON_SM + 16;
+            }
+            draw_text(F_BODY, r->label, lx, ty, c, ALIGN_LEFT, (int)(right - lx - 8));
+        }
+        SDL_RenderSetClipRect(R, NULL);
+    }
+    if (fm.art) {
+        const Row *r = fm.n ? &fm.v[pg.list.focus] : NULL;
+        SDL_FRect box = {ART_X + gx, CONTENT_Y, ART_W, ART_W - 64};
+        fill_rrect(box.x, box.y, box.w, box.h, 24, CA(C_CARD));
+        SDL_FRect inner = {box.x + 20, box.y + 20, box.w - 40, box.h - 40};
+        art_show(r ? r->img : NULL);
+        draw_art_layer(&art_prev, inner);
+        draw_art_layer(&art_cur, inner);
+        if (r)
+            draw_text(F_BODY_BOLD, r->label, box.x + 4, box.y + box.h + 20, CA(C_LABEL), ALIGN_LEFT, ART_W - 8);
+    }
+
+    float hx = W - MARGIN;
+    draw_hint(&hx, "B", "Back");
+    if (fm.n == 0)
+        return;
+    const Row *r = &fm.v[pg.list.focus];
+    switch (r->kind) {
+    case R_SLIDER: draw_hint(&hx, "D-PAD", "Adjust"); break;
+    case R_SWITCH: draw_hint(&hx, "A", r->v ? "Turn Off" : "Turn On"); break;
+    case R_CHOICE: draw_hint(&hx, "A", "Change"); break;
+    case R_LINK: draw_hint(&hx, "A", "Open"); break;
+    case R_ACTION: draw_hint(&hx, "A", "Scrape"); break;
+    case R_PICK:
+        if (fm.form == F_BOOTLOGO) draw_hint(&hx, "A", "Flash");
+        else if (!r->checked) draw_hint(&hx, "A", "Select");
+        break;
+    default: break;
+    }
+}
+
 static void draw_page(void)
 {
+    if (pg.page == PAGE_FORM) {
+        draw_form();
+        return;
+    }
     float x = MARGIN + gx, w = W - 2.0f * MARGIN;
     int vis = list_vis();
     draw_text(F_TITLE, PAGE_TITLES[pg.page], x, 96, CA(C_LABEL), ALIGN_LEFT, 900);
@@ -1506,19 +2257,7 @@ static void draw_page(void)
         float right = x + w - 20;
         IconId icon;
         const char *label, *detail = "";
-        if (pg.page == PAGE_DISPLAY) {
-            float v = pg.disp[i].x, lo = (float)DISP_MIN[i], hi = (float)DISP_MAX[i];
-            float frac = clampf((v - lo) / (hi - lo), 0, 1);
-            char num[8];
-            snprintf(num, sizeof num, "%d", sys.disp[i]);
-            draw_text(F_BODY, num, right, ty, c, ALIGN_RIGHT, 0);
-            float tw = 360, tx = right - 56 - tw;
-            fill_rrect(tx, cy - 3, tw, 6, 3, CA(C_CARD_F));
-            fill_rrect(tx, cy - 3, tw * frac, 6, 3, CA(C_ACCENT));
-            fill_rrect(tx + tw * frac - 12, cy - 12, 24, 24, 12, CA(C_LABEL));
-            icon = DISP_ICONS[i];
-            label = DISP_NAMES[i];
-        } else if (i == 0) {
+        if (i == 0) {
             draw_switch(right, cy, pg.toggle.x);
             icon = pg.page == PAGE_WIFI ? ICON_WIFI : ICON_BLUETOOTH;
             label = PAGE_TITLES[pg.page];
@@ -1562,10 +2301,6 @@ static void draw_page(void)
     float hx = W - MARGIN;
     int f = pg.list.focus;
     draw_hint(&hx, "B", "Back");
-    if (pg.page == PAGE_DISPLAY) {
-        draw_hint(&hx, "D-PAD", "Adjust");
-        return;
-    }
     int on = pg.page == PAGE_WIFI ? sys.wifi_on : sys.bt_on;
     if (on)
         draw_hint(&hx, "Y", pg.page == PAGE_BT && sys.bt_scanning ? "Stop" : "Scan");
@@ -1610,9 +2345,9 @@ static void draw_password(void)
 
 static void render_main(void)
 {
-    if (tab == TAB_SETTINGS && pg.page) {
+    if (pg.page) {
         float pa = clampf(pg.a.x, 0, 1), sga = ga, sgx = gx;
-        if (pa < 1) {
+        if (pa < 1 && tab == TAB_SETTINGS) {
             ga = sga * (1 - pa);
             gx = sgx - 60 * pa;
             draw_text(F_TITLE, TAB_NAMES[tab], MARGIN + gx, 96, CA(C_LABEL), ALIGN_LEFT, 900);
@@ -1744,8 +2479,9 @@ static int step_all(float dt)
         STEP(&pg.list.fy, SPRING_MOVE);
         STEP(&pg.list.scroll, SPRING_MOVE);
         STEP(&pg.toggle, SPRING_MOVE);
-        for (int i = 0; i < DISP_COUNT; i++)
-            STEP(&pg.disp[i], SPRING_MOVE);
+        if (pg.page == PAGE_FORM)
+            for (int i = 0; i < fm.n; i++)
+                STEP(&fm.v[i].s, SPRING_MOVE);
         if (!pg.open && !spring_moving(&pg.a))
             pg.page = PAGE_NONE;
     }
@@ -1795,7 +2531,15 @@ static void settings_build(void)
     memset(&settings, 0, sizeof settings);
     settings_add("Wi-Fi", "@wifi", ICON_WIFI);
     settings_add("Bluetooth", "@bt", ICON_BLUETOOTH);
+    settings_add("Hotspot", "@hotspot", ICON_RADIO_TOWER);
+    settings_add("SSH", "@ssh", ICON_TERMINAL);
     settings_add("Display", "@display", ICON_MONITOR);
+    settings_add("Sound", "@sound", ICON_VOLUME);
+    settings_add("Controls", "@controls", ICON_JOYSTICK);
+    settings_add("Themes", "@themes", ICON_PALETTE);
+    settings_add("Language", "@lang", ICON_LANGUAGES);
+    settings_add("Date & Time", "@time", ICON_CLOCK);
+    settings_add("About", "@about", ICON_INFO);
     char *menu = tools_root();
     if (access(menu, F_OK) == 0)
         settings_add("System Tools", "@tools", ICON_WRENCH);
@@ -1827,7 +2571,7 @@ int main(int argc, char **argv)
 #else
     (void)argc;
     (void)argv;
-    if (!launcher_enabled() || resume_pending())
+    if (resume_pending())
         return 0;
 #endif
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
@@ -1865,6 +2609,7 @@ int main(int argc, char **argv)
 
     int evfd = input_open();
     sys_init();
+    input_set_deadzone(sys.pref[PREF_DEADZONE]);
     emus_load(&emus);
     recents_load(&emus, &recents);
     favourites_load(&emus, &favs);

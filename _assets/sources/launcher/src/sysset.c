@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "sysset.h"
 #include "cJSON.h"
+#include "data.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -12,6 +13,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/inotify.h>
+#include <sys/shm.h>
+#include <sys/statvfs.h>
+#include <sys/wait.h>
+#include <dirent.h>
+#include <time.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -102,6 +108,14 @@ static int write_atomic(const char *path, const char *data, size_t len)
 
 /* ---------- system.json ---------- */
 
+/* NULL: not kept in system.json (read from its own backend). */
+static const char *PREF_KEY[PREF_COUNT] = {
+    "vol", "rumblelevel", "enablekeytone", "ledswitch", "ledvalue", "dimtime",
+    "24hourclock", "usenetworktime", "hostap", NULL, NULL, NULL};
+static const int PREF_DEF[PREF_COUNT] = {6, 4, 0, 1, 4, 300, 0, 1, 0, 0, 0, 100};
+const int PREF_MIN[PREF_COUNT] = {0, 0, 0, 0, 0, DIM_NEVER, 0, 0, 0, 0, 0, 50};
+const int PREF_MAX[PREF_COUNT] = {20, 5, 1, 1, 10, 1800, 1, 1, 1, 1, 50, 200};
+
 static void load_system_json(void)
 {
     static const int def[DISP_COUNT] = {5, 5, 5, 5};
@@ -113,27 +127,43 @@ static void load_system_json(void)
     sys.bt_on = (v = cJSON_GetObjectItem(j, "bluetooth")) && cJSON_IsNumber(v) ? v->valueint : 0;
     for (int i = 0; i < DISP_COUNT; i++)
         sys.disp[i] = (v = cJSON_GetObjectItem(j, DISP_KEY[i])) && cJSON_IsNumber(v) ? v->valueint : def[i];
+    for (int i = 0; i < PREF_COUNT; i++)
+        if (PREF_KEY[i])
+            sys.pref[i] = (v = cJSON_GetObjectItem(j, PREF_KEY[i])) && cJSON_IsNumber(v) ? v->valueint : PREF_DEF[i];
+    const char *str[3] = {"timezone", "language", "theme"};
+    char *dst[3] = {sys.tz, sys.lang, sys.theme};
+    size_t len[3] = {sizeof sys.tz, sizeof sys.lang, sizeof sys.theme};
+    for (int i = 0; i < 3; i++) {
+        v = cJSON_GetObjectItem(j, str[i]);
+        snprintf(dst[i], len[i], "%s", cJSON_IsString(v) ? v->valuestring : "");
+    }
     cJSON_Delete(j);
 }
 
-static int system_json_set(const char *key, int value)
+static int system_json_put(const char *key, cJSON *value)
 {
     char *s = slurp(P(SYSTEM_JSON));
     cJSON *j = s ? cJSON_Parse(s) : NULL;
     free(s);
     if (!j) {
+        cJSON_Delete(value);
         errno = ENOENT;
         return -1;
     }
     if (cJSON_GetObjectItem(j, key))
-        cJSON_ReplaceItemInObject(j, key, cJSON_CreateNumber(value));
+        cJSON_ReplaceItemInObject(j, key, value);
     else
-        cJSON_AddNumberToObject(j, key, value);
+        cJSON_AddItemToObject(j, key, value);
     char *out = cJSON_Print(j);
     cJSON_Delete(j);
     int r = write_atomic(P(SYSTEM_JSON), out, strlen(out));
     free(out);
     return r;
+}
+
+static int system_json_set(const char *key, int value)
+{
+    return system_json_put(key, cJSON_CreateNumber(value));
 }
 
 /* hardwareservice acts on a file appearing in /tmp/system, then deletes it. */
@@ -200,6 +230,394 @@ static void disp_apply_saved(void)
     int fd = ok ? open(P(DISP_APPLIED), O_WRONLY | O_CREAT | O_CLOEXEC, 0644) : -1;
     if (fd >= 0)
         close(fd);
+}
+
+/* ---------- sound, LED, sleep, time, hotspot, SSH, sticks ---------- */
+
+const char *sys_path(const char *path) { return P(path); }
+
+/* libshmvar's block: keymon and hardwareservice read these, MainUI wrote them. */
+#define SHM_KEY 0x4e4f4d4b
+#define SHM_SIZE 80
+enum { SHM_LEDSWITCH = 8, SHM_LEDVALUE = 10, SHM_RUMBLELEVEL = 12, SHM_DIMTIME = 13, SHM_HOSTAP = 15 };
+
+static int shm_set(int key, int value, char *msg, size_t n)
+{
+    if (root[0])
+        return 0;   /* desktop run: no firmware services */
+    static int *shm;
+    if (!shm) {
+        int id = shmget(SHM_KEY, SHM_SIZE, 0666);
+        void *p = id < 0 ? (void *)-1 : shmat(id, NULL, 0);
+        if (p == (void *)-1) {
+            say(msg, n, "Could not reach the system settings: %s", strerror(errno));
+            return -1;
+        }
+        shm = p;
+    }
+    shm[key] = value;
+    return 0;
+}
+
+/* Runs a command in the background, detached; desktop runs only log it. */
+static int sh_bg(const char *cmd, char *msg, size_t n)
+{
+    if (root[0]) {
+        fprintf(stderr, "launcher: (desktop) would run: %s\n", cmd);
+        return 0;
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        say(msg, n, "Could not start a command: %s", strerror(errno));
+        return -1;
+    }
+    if (pid == 0) {
+        setsid();
+        if (fork() == 0) {
+            execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+            _exit(127);
+        }
+        _exit(0);
+    }
+    waitpid(pid, NULL, 0);
+    return 0;
+}
+
+static int write_str(const char *path, const char *s, char *msg, size_t n)
+{
+    FILE *f = fopen(P(path), "w");
+    if (!f || fputs(s, f) < 0 || fclose(f) != 0) {
+        say(msg, n, "Could not write %s: %s", path, strerror(errno));
+        return -1;
+    }
+    return 0;
+}
+
+static char *sd_file(const char *rel)
+{
+    return strfmt("%s/%s", sd_root(), rel);
+}
+
+/* ---- RetroArch analog settings (RetroArch/retroarch.cfg is the only consumer) ---- */
+
+#define RA_CFG "RetroArch/retroarch.cfg"
+
+static int ra_get(const char *key, double *out)
+{
+    char *path = sd_file(RA_CFG), *s = slurp(path);
+    free(path);
+    if (!s)
+        return -1;
+    int r = -1;
+    size_t kl = strlen(key);
+    for (char *l = s; l && *l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL) {
+        if (!strncmp(l, key, kl) && (l[kl] == ' ' || l[kl] == '=')) {
+            char *q = strchr(l, '"');
+            if (q) {
+                *out = atof(q + 1);
+                r = 0;
+            }
+            break;
+        }
+    }
+    free(s);
+    return r;
+}
+
+static int ra_set(const char *key, double value, char *msg, size_t n)
+{
+    char *path = sd_file(RA_CFG), *s = slurp(path);
+    if (!s) {
+        say(msg, n, "Could not read %s", RA_CFG);
+        free(path);
+        return -1;
+    }
+    size_t kl = strlen(key), cap = strlen(s) + 128, len = 0;
+    char *out = malloc(cap);
+    int found = 0;
+    for (char *l = s; *l;) {
+        char *e = strchr(l, '\n');
+        size_t ll = e ? (size_t)(e - l + 1) : strlen(l);
+        if (!found && !strncmp(l, key, kl) && (l[kl] == ' ' || l[kl] == '=')) {
+            len += (size_t)snprintf(out + len, cap - len, "%s = \"%f\"\n", key, value);
+            found = 1;
+        } else {
+            memcpy(out + len, l, ll);
+            len += ll;
+        }
+        l += ll;
+    }
+    if (!found)
+        len += (size_t)snprintf(out + len, cap - len, "%s = \"%f\"\n", key, value);
+    int r = write_atomic(path, out, len);
+    if (r != 0)
+        say(msg, n, "Could not save %s: %s", RA_CFG, strerror(errno));
+    free(out);
+    free(s);
+    free(path);
+    return r;
+}
+
+/* ---- SSH: the CrossMix System Tools switch (dropbear, crossmix.json "SSH") ---- */
+
+#define SSH_DIR "Apps/SystemTools/Menu/NETWORK##SSH (state)"
+
+static int ssh_enabled(void)
+{
+    char *path = sd_file("System/etc/crossmix.json"), *s = slurp(path);
+    free(path);
+    cJSON *j = s ? cJSON_Parse(s) : NULL;
+    free(s);
+    cJSON *v = cJSON_GetObjectItem(j, "SSH");
+    int on = cJSON_IsNumber(v) && v->valueint;
+    cJSON_Delete(j);
+    return on;
+}
+
+static void quote(char *out, size_t n, const char *s)
+{
+    size_t k = 0;
+    if (k + 1 < n) out[k++] = '\'';
+    for (; *s && k + 5 < n; s++) {
+        if (*s == '\'') {
+            memcpy(out + k, "'\\''", 4);
+            k += 4;
+        } else {
+            out[k++] = *s;
+        }
+    }
+    if (k + 1 < n) out[k++] = '\'';
+    out[k] = 0;
+}
+
+static int ssh_set(int on, char *msg, size_t n)
+{
+    char *script = strfmt("%s/" SSH_DIR "/%s", sd_root(), on ? "SSH Server  - enable.sh" : "SSH Server - disable.sh");
+    char q[700], cmd[800];
+    quote(q, sizeof q, script);
+    free(script);
+    snprintf(cmd, sizeof cmd, "sh %s -s", q);
+    return sh_bg(cmd, msg, n);
+}
+
+/* ---- hotspot: what MainUI runs for its Hotspot switch ---- */
+
+static int hostap_set(int on, char *msg, size_t n)
+{
+    if (on) {
+        if (sys.wifi_on && system_json_set("wifi", 0) == 0)
+            sys.wifi_on = 0;
+        return sh_bg("killall -15 wpa_supplicant; killall -9 udhcpc; killall -9 udhcpd; killall -15 hostapd; "
+                     "ifconfig wlan0 192.168.0.18 up && hostapd /etc/wifi/hostapd.conf -B && "
+                     "udhcpd /etc/wifi/udhcpd.conf -f", msg, n);
+    }
+    return sh_bg("killall -9 udhcpd; killall -15 hostapd; ifconfig wlan0 down", msg, n);
+}
+
+void hostap_info(char *ssid, size_t sn, char *psk, size_t pn)
+{
+    snprintf(ssid, sn, "TRIMUI-AP");
+    psk[0] = 0;
+    FILE *f = fopen(P("/etc/wifi/hostapd.conf"), "r");
+    char line[256];
+    while (f && fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (!strncmp(line, "ssid=", 5)) snprintf(ssid, sn, "%s", line + 5);
+        if (!strncmp(line, "wpa_passphrase=", 15)) snprintf(psk, pn, "%s", line + 15);
+    }
+    if (f)
+        fclose(f);
+}
+
+/* MainUI's rumble strength table, written to the motor driver per level. */
+static const char *RUMBLE_UV[6] = {"500000", "2000000", "2500000", "3000000", "3300000", "3500000"};
+
+int pref_set(int which, int value, char *msg, size_t n)
+{
+    if (value < PREF_MIN[which]) value = PREF_MIN[which];
+    if (value > PREF_MAX[which]) value = PREF_MAX[which];
+    char b[32];
+    snprintf(b, sizeof b, "%d", value);
+    int r = 0;
+    switch (which) {
+    case PREF_VOLUME:   /* hardwareservice sets the mixer and saves "vol" */
+        r = hw_request("set_volume", b, msg, n);
+        break;
+    case PREF_RUMBLE:
+        r = shm_set(SHM_RUMBLELEVEL, value, msg, n);
+        if (r == 0) r = write_str("/sys/class/motor/voltage", RUMBLE_UV[value], msg, n);
+        break;
+    case PREF_LED_ON:
+        r = shm_set(SHM_LEDSWITCH, value, msg, n);
+        if (r == 0) r = hw_request(value ? "led_turn_on" : "led_turn_off", "", msg, n);
+        break;
+    case PREF_LED:
+        r = shm_set(SHM_LEDVALUE, value, msg, n);
+        snprintf(b, sizeof b, "%d", value * 4);
+        if (r == 0 && sys.pref[PREF_LED_ON]) r = write_str("/sys/class/led_anim/max_scale", b, msg, n);
+        break;
+    case PREF_DIMTIME:
+        r = shm_set(SHM_DIMTIME, value, msg, n);
+        break;
+    case PREF_NTP:
+        r = sh_bg(value ? "/etc/init.d/sysntpd enable; /etc/init.d/ntpd restart"
+                        : "/etc/init.d/ntpd stop; /etc/init.d/sysntpd disable", msg, n);
+        break;
+    case PREF_HOSTAP:
+        r = shm_set(SHM_HOSTAP, value, msg, n);
+        if (r == 0) r = hostap_set(value, msg, n);
+        break;
+    case PREF_SSH:
+        r = ssh_set(value, msg, n);
+        break;
+    case PREF_DEADZONE:
+        r = ra_set("input_analog_deadzone", value / 100.0, msg, n);
+        break;
+    case PREF_SENSITIVITY:
+        r = ra_set("input_analog_sensitivity", value / 100.0, msg, n);
+        break;
+    default:
+        break;
+    }
+    if (r == 0 && PREF_KEY[which] && which != PREF_VOLUME && system_json_set(PREF_KEY[which], value) != 0) {
+        say(msg, n, "Could not save the setting: %s", strerror(errno));
+        r = -1;
+    }
+    if (r == 0)
+        sys.pref[which] = value;
+    return r;
+}
+
+/* ---- time zone, language, theme ---- */
+
+#define ZONEINFO "/usr/share/zoneinfo"
+#define LOCALTIME "/tmp/localtime"   /* /etc/localtime links here */
+
+static int tz_link(const char *zone, char *msg, size_t n)
+{
+    char target[400];
+    snprintf(target, sizeof target, "%s/%s", P(ZONEINFO), zone);
+    if (access(target, R_OK) != 0) {
+        say(msg, n, "Unknown time zone %s", zone);
+        return -1;
+    }
+    unlink(P(LOCALTIME));
+    if (symlink(target, P(LOCALTIME)) != 0) {
+        say(msg, n, "Could not set the time zone: %s", strerror(errno));
+        return -1;
+    }
+    tzset();
+    return 0;
+}
+
+int tz_set(const char *zone, char *msg, size_t n)
+{
+    if (tz_link(zone, msg, n) != 0)
+        return -1;
+    if (system_json_put("timezone", cJSON_CreateString(zone)) != 0) {
+        say(msg, n, "Could not save the time zone: %s", strerror(errno));
+        return -1;
+    }
+    snprintf(sys.tz, sizeof sys.tz, "%s", zone);
+    return 0;
+}
+
+static int json_str_set(const char *key, const char *v, char *dst, size_t dn, char *msg, size_t n)
+{
+    if (system_json_put(key, cJSON_CreateString(v)) != 0) {
+        say(msg, n, "Could not save the setting: %s", strerror(errno));
+        return -1;
+    }
+    snprintf(dst, dn, "%s", v);
+    return 0;
+}
+
+int lang_set(const char *file, char *msg, size_t n) { return json_str_set("language", file, sys.lang, sizeof sys.lang, msg, n); }
+int theme_set(const char *dir, char *msg, size_t n) { return json_str_set("theme", dir, sys.theme, sizeof sys.theme, msg, n); }
+
+/* Values that live outside system.json, and what the stock MainUI applied
+ * when it started: the time zone link. */
+static void prefs_load(void)
+{
+    sys.pref[PREF_SSH] = ssh_enabled();
+    double d;
+    sys.pref[PREF_DEADZONE] = ra_get("input_analog_deadzone", &d) == 0 ? (int)(d * 100 + 0.5) : 0;
+    sys.pref[PREF_SENSITIVITY] = ra_get("input_analog_sensitivity", &d) == 0 ? (int)(d * 100 + 0.5) : 100;
+    char msg[160];
+    struct stat st;
+    if (sys.tz[0] && lstat(P(LOCALTIME), &st) != 0 && tz_link(sys.tz, msg, sizeof msg) != 0)
+        fprintf(stderr, "launcher: %s\n", msg);
+}
+
+/* ---- device info ---- */
+
+static void read_line(const char *path, char *out, size_t n)
+{
+    out[0] = 0;
+    FILE *f = fopen(path, "r");
+    if (f && fgets(out, (int)n, f))
+        out[strcspn(out, "\r\n")] = 0;
+    if (f)
+        fclose(f);
+}
+
+static void human(double bytes, char *out, size_t n)
+{
+    const char *u[] = {"B", "KB", "MB", "GB", "TB"};
+    int i = 0;
+    while (bytes >= 1024 && i < 4) {
+        bytes /= 1024;
+        i++;
+    }
+    snprintf(out, n, i >= 3 ? "%.1f %s" : "%.0f %s", bytes, u[i]);
+}
+
+int sys_about(char (*label)[32], char (*value)[96], int max)
+{
+    int k = 0;
+#define ROW(l, ...) do { if (k < max) { snprintf(label[k], 32, "%s", l); snprintf(value[k], 96, __VA_ARGS__); k++; } } while (0)
+    char a[40], b[40];
+    ROW("Model", "TrimUI Smart Pro");
+    read_line(P("/etc/version"), a, sizeof a);
+    ROW("Firmware", "%s", a[0] ? a : "Unknown");
+    char *p = sd_file("System/usr/trimui/crossmix-version.txt");
+    read_line(p, a, sizeof a);
+    free(p);
+    ROW("CrossMix", "%s", a[0] ? a : "Unknown");
+    long cores = 0;
+    FILE *f = fopen(P("/proc/cpuinfo"), "r");
+    char line[256];
+    while (f && fgets(line, sizeof line, f))
+        cores += !strncmp(line, "processor", 9);
+    if (f)
+        fclose(f);
+    read_line(P("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq"), a, sizeof a);
+    if (a[0])
+        ROW("Processor", "Allwinner A133P, %ld cores, %.1f GHz", cores, atol(a) / 1e6);
+    else
+        ROW("Processor", "Allwinner A133P, %ld cores", cores);
+    long total = 0, avail = 0;
+    f = fopen(P("/proc/meminfo"), "r");
+    while (f && fgets(line, sizeof line, f)) {
+        sscanf(line, "MemTotal: %ld", &total);
+        sscanf(line, "MemAvailable: %ld", &avail);
+    }
+    if (f)
+        fclose(f);
+    human(total * 1024.0, a, sizeof a);
+    human(avail * 1024.0, b, sizeof b);
+    ROW("Memory", "%s, %s free", a, b);
+    struct statvfs vf;
+    if (statvfs(sd_root(), &vf) == 0) {
+        human((double)vf.f_blocks * vf.f_frsize, a, sizeof a);
+        human((double)vf.f_bavail * vf.f_frsize, b, sizeof b);
+        ROW("SD card", "%s, %s free", a, b);
+    }
+    read_line(P("/proc/version"), line, sizeof line);
+    if (sscanf(line, "Linux version %39s", a) == 1)
+        ROW("Kernel", "%s", a);
+#undef ROW
+    return k;
 }
 
 /* ---------- Wi-Fi: wpa_supplicant control interface ---------- */
@@ -799,6 +1217,7 @@ void sys_init(void)
     snprintf(root, sizeof root, "%s", r ? r : "");
     load_system_json();
     disp_apply_saved();
+    prefs_load();
     ino = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     if (ino < 0) {
         fprintf(stderr, "launcher: inotify: %s\n", strerror(errno));

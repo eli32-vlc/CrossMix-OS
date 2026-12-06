@@ -26,6 +26,16 @@ typedef struct {
     int paired, connected, audio;
 } BtDev;
 
+/* Settings kept in system.json and the shared-memory block keymon and
+ * hardwareservice read (libshmvar), plus the CrossMix SSH switch and the
+ * RetroArch analog settings. */
+enum {
+    PREF_VOLUME, PREF_RUMBLE, PREF_KEYTONE, PREF_LED_ON, PREF_LED, PREF_DIMTIME,
+    PREF_CLOCK24, PREF_NTP, PREF_HOSTAP, PREF_SSH, PREF_DEADZONE, PREF_SENSITIVITY,
+    PREF_COUNT
+};
+#define DIM_NEVER (-1)
+
 enum { DISP_BRIGHTNESS, DISP_COLOR_BRIGHTNESS, DISP_CONTRAST, DISP_SATURATION, DISP_COUNT };
 
 typedef struct {
@@ -40,10 +50,14 @@ typedef struct {
     int ndevs;
 
     int disp[DISP_COUNT];
+
+    int pref[PREF_COUNT];
+    char tz[96], lang[32], theme[300];
 } SysState;
 
 extern SysState sys;
 extern const int DISP_MIN[DISP_COUNT], DISP_MAX[DISP_COUNT];
+extern const int PREF_MIN[PREF_COUNT], PREF_MAX[PREF_COUNT];
 
 void sys_init(void);
 void sys_quit(void);
@@ -63,4 +77,14 @@ int bt_scan(int on, char *msg, size_t n);
 int bt_connect(const BtDev *d, char *msg, size_t n);
 int bt_forget(const BtDev *d, char *msg, size_t n);
 int disp_set(int which, int value, char *msg, size_t n);
+int pref_set(int which, int value, char *msg, size_t n);
+int tz_set(const char *zone, char *msg, size_t n);
+int lang_set(const char *file, char *msg, size_t n);
+int theme_set(const char *dir, char *msg, size_t n);
+/* A system path with LAUNCHER_SYSROOT in front. */
+const char *sys_path(const char *path);
+/* Model, firmware, CrossMix version, CPU, memory, storage: label/value pairs. */
+int sys_about(char (*label)[32], char (*value)[96], int max);
+/* Hotspot network name and password from hostapd.conf. */
+void hostap_info(char *ssid, size_t sn, char *psk, size_t pn);
 #endif

@@ -1,6 +1,8 @@
 #ifndef DATA_H
 #define DATA_H
 
+#include <stddef.h>
+
 typedef struct {
     char *label;   /* shown name */
     char *dir;     /* Emus/<name> */
@@ -63,7 +65,8 @@ int core_set(const char *rompath, const char *launch);
 /* Uses the per-game emulator choice when there is one. */
 int launch_rom(const Item *it);
 int launch_app(const Item *it);
-int launcher_enabled(void);
+int scraper_get(const char *key, char *out, size_t n);
+int scraper_set(const char *key, const char *value);
 int resume_pending(void);
 /* An app launched from here asked the stock menu to open one of its lists. */
 

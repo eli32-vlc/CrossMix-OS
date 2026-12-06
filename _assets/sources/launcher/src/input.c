@@ -19,7 +19,9 @@ static int fd = -1;
 static int held[PAD_COUNT];
 static Uint32 held_since[PAD_COUNT], next_rep[PAD_COUNT];
 static struct input_absinfo stick[2];  /* left stick X, Y; maximum 0 = none */
-static int hat[2], stick_v[2], stick_dir[2], stick_moved;
+static int hat[2], stick_v[2], stick_dir[2], stick_moved, deadzone;
+
+void input_set_deadzone(int pct) { deadzone = pct < 0 ? 0 : pct > 90 ? 90 : pct; }
 static Button queue[32];
 static int qn;
 
@@ -90,7 +92,7 @@ static Button key_button(int code)
     }
 }
 
-/* The stick counts as a D-pad press past half travel and lets go below 30%,
+/* Past the dead zone, the stick counts as a D-pad press past half travel and lets go below 30%,
  * along its dominant axis only so diagonals don't move two ways. */
 static void stick_update(void)
 {
@@ -98,6 +100,9 @@ static void stick_update(void)
     for (int i = 0; i < 2; i++) {
         int half = (stick[i].maximum - stick[i].minimum) / 2;
         off[i] = half > 0 ? (stick_v[i] - (stick[i].minimum + half)) * 100 / half : 0;
+        /* Travel inside the dead zone reads as centred; the rest is rescaled to 0-100. */
+        int a = abs(off[i]) - deadzone;
+        off[i] = a <= 0 ? 0 : (off[i] < 0 ? -1 : 1) * a * 100 / (100 - deadzone);
     }
     int dom = abs(off[0]) >= abs(off[1]) ? 0 : 1;
     for (int i = 0; i < 2; i++) {

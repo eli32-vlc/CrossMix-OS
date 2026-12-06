@@ -147,15 +147,47 @@ int resume_pending(void)
     return r;
 }
 
-int launcher_enabled(void)
+/* ---------- scraper settings (System/etc/scraper.json) ---------- */
+
+int scraper_get(const char *key, char *out, size_t n)
 {
-    char *p = join(sd_root(), "System/etc/crossmix.json");
+    char *p = join(sd_root(), "System/etc/scraper.json");
     cJSON *j = read_json(p);
     free(p);
-    const char *v = j ? jstr(j, "LAUNCHER") : NULL;
-    int on = v && !strcmp(v, "CrossMix");
+    const char *v = j ? jstr(j, key) : NULL;
+    snprintf(out, n, "%s", v ? v : "");
     cJSON_Delete(j);
-    return on;
+    return v ? 0 : -1;
+}
+
+int scraper_set(const char *key, const char *value)
+{
+    char *p = join(sd_root(), "System/etc/scraper.json");
+    cJSON *j = read_json(p);
+    if (!j) {
+        free(p);
+        return -1;
+    }
+    cJSON *v = cJSON_CreateString(value);
+    if (cJSON_GetObjectItem(j, key))
+        cJSON_ReplaceItemInObject(j, key, v);
+    else
+        cJSON_AddItemToObject(j, key, v);
+    char *out = cJSON_Print(j);
+    cJSON_Delete(j);
+    char *tmp = strfmt("%s.tmp", p);
+    FILE *f = fopen(tmp, "w");
+    int r = f && fputs(out, f) >= 0 && fputc('\n', f) != EOF ? 0 : -1;
+    if (f && fclose(f) != 0)
+        r = -1;
+    if (r == 0)
+        r = rename(tmp, p);
+    else
+        unlink(tmp);
+    free(out);
+    free(tmp);
+    free(p);
+    return r;
 }
 
 /* ---------- emulators ---------- */
@@ -450,24 +482,6 @@ static void lines_load(const char *file, const EmuList *emus, ItemList *out)
 void recents_load(const EmuList *emus, ItemList *out) { lines_load("Roms/recentlist.json", emus, out); }
 void favourites_load(const EmuList *emus, ItemList *out) { lines_load("Roms/favourite2.json", emus, out); }
 
-/* Apps such as Scraper and Boot Logo only hand over to a list in the stock
- * menu (GoTo_*_List.json), which the launcher replaces. System Tools has a
- * native browser instead. */
-static int opens_stock_list(const char *dir)
-{
-    DIR *d = opendir(dir);
-    if (!d)
-        return 0;
-    struct dirent *de;
-    int r = 0;
-    while (!r && (de = readdir(d))) {
-        size_t n = strlen(de->d_name);
-        r = !strncmp(de->d_name, "GoTo_", 5) && n > 10 && !strcmp(de->d_name + n - 10, "_List.json");
-    }
-    closedir(d);
-    return r;
-}
-
 void apps_load(ItemList *out)
 {
     memset(out, 0, sizeof *out);
@@ -488,7 +502,7 @@ void apps_load(ItemList *out)
         free(cfg);
         const char *launch = j ? jstr(j, "launch") : NULL;
         const char *label = j ? jstr(j, "label") : NULL;
-        if (!launch || !label || (strcmp(de->d_name, "SystemTools") && opens_stock_list(dir))) {
+        if (!launch || !label) {
             cJSON_Delete(j);
             free(dir);
             continue;
