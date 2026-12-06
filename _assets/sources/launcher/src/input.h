@@ -2,8 +2,8 @@
 #define INPUT_H
 #include <SDL2/SDL.h>
 
-typedef enum { BTN_NONE, BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_B, BTN_X, BTN_Y,
-               BTN_L, BTN_R, BTN_START, BTN_SELECT, BTN_MENU, BTN_COUNT } Button;
+typedef enum { PAD_NONE, PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT, PAD_A, PAD_B, PAD_X, PAD_Y,
+               PAD_L, PAD_R, PAD_START, PAD_SELECT, PAD_MENU, PAD_COUNT } Button;
 
 /* Opens the TrimUI gamepad (evdev). Returns its fd, or -1 when there is none
  * (desktop builds use the SDL keyboard instead). */

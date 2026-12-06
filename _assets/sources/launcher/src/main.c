@@ -448,10 +448,10 @@ static void sheet_handle(Button b, Uint32 now)
     if (sheet.y.target == 0)
         return;
     switch (b) {
-    case BTN_UP: list_move(&sheet.list, -1, 6); break;
-    case BTN_DOWN: list_move(&sheet.list, 1, 6); break;
-    case BTN_B: case BTN_X: sheet_close(); break;
-    case BTN_A: {
+    case PAD_UP: list_move(&sheet.list, -1, 6); break;
+    case PAD_DOWN: list_move(&sheet.list, 1, 6); break;
+    case PAD_B: case PAD_X: sheet_close(); break;
+    case PAD_A: {
         int i = sheet.list.focus;
         if (core_set(sheet.item.path, i == 0 ? NULL : sheet.emu->core_launch[i - 1]) != 0) {
             show_toast("Could not save the emulator choice", now);
@@ -612,18 +612,18 @@ static void search_handle(Button b, Uint32 now)
 {
     if (search.a.target == 0)
         return;
-    if (b == BTN_SELECT) {
+    if (b == PAD_SELECT) {
         search_close();
         return;
     }
     if (search.in_results) {
         switch (b) {
-        case BTN_UP: list_move(&search.list, -1, list_vis()); break;
-        case BTN_DOWN: list_move(&search.list, 1, list_vis()); break;
-        case BTN_RIGHT: case BTN_B: search.in_results = 0; break;
-        case BTN_Y: toggle_favourite(now); break;
-        case BTN_X: sheet_open(now); break;
-        case BTN_A:
+        case PAD_UP: list_move(&search.list, -1, list_vis()); break;
+        case PAD_DOWN: list_move(&search.list, 1, list_vis()); break;
+        case PAD_RIGHT: case PAD_B: search.in_results = 0; break;
+        case PAD_Y: toggle_favourite(now); break;
+        case PAD_X: sheet_open(now); break;
+        case PAD_A:
             if (launch_rom(&search.res.v[search.list.focus]) == 0) start_exit();
             else show_toast("Could not start the game", now);
             break;
@@ -631,18 +631,18 @@ static void search_handle(Button b, Uint32 now)
         }
     } else {
         switch (b) {
-        case BTN_UP: key_move(0, -1); break;
-        case BTN_DOWN: key_move(0, 1); break;
-        case BTN_LEFT: key_move(-1, 0); break;
-        case BTN_RIGHT: key_move(1, 0); break;
-        case BTN_A: if (keys[search.key].ch) search_type(keys[search.key].ch); break;
-        case BTN_X: search_type('\b'); break;
-        case BTN_Y: search_type(' '); break;
-        case BTN_B:
+        case PAD_UP: key_move(0, -1); break;
+        case PAD_DOWN: key_move(0, 1); break;
+        case PAD_LEFT: key_move(-1, 0); break;
+        case PAD_RIGHT: key_move(1, 0); break;
+        case PAD_A: if (keys[search.key].ch) search_type(keys[search.key].ch); break;
+        case PAD_X: search_type('\b'); break;
+        case PAD_Y: search_type(' '); break;
+        case PAD_B:
             if (search.q[0]) { search_type('\b'); }
             else search_close();
             break;
-        case BTN_START:
+        case PAD_START:
             if (search.res.n) { search.in_results = 1; }
             break;
         default: break;
@@ -778,11 +778,11 @@ static void pw_handle(Button b, Uint32 now)
         return;
     size_t n = strlen(pw.pw);
     switch (b) {
-    case BTN_UP: key_move(0, -1); break;
-    case BTN_DOWN: key_move(0, 1); break;
-    case BTN_LEFT: key_move(-1, 0); break;
-    case BTN_RIGHT: key_move(1, 0); break;
-    case BTN_A: {
+    case PAD_UP: key_move(0, -1); break;
+    case PAD_DOWN: key_move(0, 1); break;
+    case PAD_LEFT: key_move(-1, 0); break;
+    case PAD_RIGHT: key_move(1, 0); break;
+    case PAD_A: {
         char ch = keys[search.key].ch;
         if (ch == '\b') {
             if (n) pw.pw[n - 1] = 0;
@@ -792,11 +792,11 @@ static void pw_handle(Button b, Uint32 now)
         }
         break;
     }
-    case BTN_X: if (n) pw.pw[n - 1] = 0; break;
-    case BTN_Y: pw.set = pw.set % 3 + 1; keys_charset(pw.set); break;
-    case BTN_SELECT: pw.shown = !pw.shown; break;
-    case BTN_B: pw_close(); break;
-    case BTN_START:
+    case PAD_X: if (n) pw.pw[n - 1] = 0; break;
+    case PAD_Y: pw.set = pw.set % 3 + 1; keys_charset(pw.set); break;
+    case PAD_SELECT: pw.shown = !pw.shown; break;
+    case PAD_B: pw_close(); break;
+    case PAD_START:
         if (n < 8) {
             show_toast("Wi-Fi passwords are 8 to 63 characters", now);
         } else if (wifi_join(&pw.net, pw.pw, sysmsg, sizeof sysmsg) == 0) {
@@ -813,36 +813,36 @@ static void page_handle(Button b, Uint32 now)
 {
     int f = pg.list.focus;
     switch (b) {
-    case BTN_UP: list_move(&pg.list, -1, list_vis()); break;
-    case BTN_DOWN: list_move(&pg.list, 1, list_vis()); break;
-    case BTN_B: page_close(now); break;
-    case BTN_L: case BTN_R:
+    case PAD_UP: list_move(&pg.list, -1, list_vis()); break;
+    case PAD_DOWN: list_move(&pg.list, 1, list_vis()); break;
+    case PAD_B: page_close(now); break;
+    case PAD_L: case PAD_R:
         page_close(now);
-        set_tab(tab + (b == BTN_R ? 1 : -1));
+        set_tab(tab + (b == PAD_R ? 1 : -1));
         break;
-    case BTN_LEFT: case BTN_RIGHT:
+    case PAD_LEFT: case PAD_RIGHT:
         if (pg.page == PAGE_DISPLAY) {
-            int v = sys.disp[f] + (b == BTN_RIGHT ? 1 : -1);
+            int v = sys.disp[f] + (b == PAD_RIGHT ? 1 : -1);
             if (v < DISP_MIN[f] || v > DISP_MAX[f])
                 break;
             sys_result(disp_set(f, v, sysmsg, sizeof sysmsg), now);
             spring_set(&pg.disp[f], (float)sys.disp[f]);
         }
         break;
-    case BTN_Y:
+    case PAD_Y:
         if (pg.page == PAGE_WIFI && sys.wifi_ready)
             sys_result(wifi_scan(sysmsg, sizeof sysmsg), now);
         else if (pg.page == PAGE_BT && sys.bt_ready)
             sys_result(bt_scan(!sys.bt_scanning, sysmsg, sizeof sysmsg), now);
         break;
-    case BTN_X:
+    case PAD_X:
         if (pg.page == PAGE_WIFI && f > 0 && sys.nets[f - 1].saved)
             sys_result(wifi_forget(&sys.nets[f - 1], sysmsg, sizeof sysmsg), now);
         else if (pg.page == PAGE_BT && f > 0 && sys.devs[f - 1].paired)
             sys_result(bt_forget(&sys.devs[f - 1], sysmsg, sizeof sysmsg), now);
         page_sync("");
         break;
-    case BTN_A:
+    case PAD_A:
         if (pg.page == PAGE_DISPLAY)
             break;
         if (f == 0) {
@@ -907,25 +907,25 @@ static void handle(Button b, Uint32 now)
     List *l = cur_list(&items);
     Grid *g = cur_grid();
     switch (b) {
-    case BTN_L: set_tab(tab - 1); break;
-    case BTN_R: set_tab(tab + 1); break;
-    case BTN_UP:
+    case PAD_L: set_tab(tab - 1); break;
+    case PAD_R: set_tab(tab + 1); break;
+    case PAD_UP:
         l ? list_move(l, -1, list_vis()) : g ? grid_move(g, 0, -1) : 0;
         break;
-    case BTN_DOWN:
+    case PAD_DOWN:
         l ? list_move(l, 1, list_vis()) : g ? grid_move(g, 0, 1) : 0;
         break;
-    case BTN_LEFT:
+    case PAD_LEFT:
         l ? list_move(l, -list_vis() + 1, list_vis()) : g ? grid_move(g, -1, 0) : 0;
         break;
-    case BTN_RIGHT:
+    case PAD_RIGHT:
         l ? list_move(l, list_vis() - 1, list_vis()) : g ? grid_move(g, 1, 0) : 0;
         break;
-    case BTN_A: activate(now); break;
-    case BTN_Y: toggle_favourite(now); break;
-    case BTN_X: sheet_open(now); break;
-    case BTN_SELECT: search_open(now); break;
-    case BTN_B:
+    case PAD_A: activate(now); break;
+    case PAD_Y: toggle_favourite(now); break;
+    case PAD_X: sheet_open(now); break;
+    case PAD_SELECT: search_open(now); break;
+    case PAD_B:
         if (tab == TAB_GAMES && depth > 0) {
             pop_folder();
 
@@ -1655,11 +1655,11 @@ static void settings_build(void)
 typedef struct { int frame; Button b; } ScriptStep;
 static Button parse_button(const char *s)
 {
-    static const char *names[BTN_COUNT] = {"", "UP", "DOWN", "LEFT", "RIGHT", "A", "B", "X", "Y", "L", "R", "START", "SELECT", "MENU"};
-    for (int i = 1; i < BTN_COUNT; i++)
+    static const char *names[PAD_COUNT] = {"", "UP", "DOWN", "LEFT", "RIGHT", "A", "B", "X", "Y", "L", "R", "START", "SELECT", "MENU"};
+    for (int i = 1; i < PAD_COUNT; i++)
         if (!strcmp(s, names[i]))
             return (Button)i;
-    return BTN_NONE;
+    return PAD_NONE;
 }
 #endif
 

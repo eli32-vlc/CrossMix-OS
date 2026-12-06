@@ -15,8 +15,8 @@
 #define REPEAT_FAST 40   /* after one second of holding */
 
 static int fd = -1;
-static int held[BTN_COUNT];
-static Uint32 held_since[BTN_COUNT], next_rep[BTN_COUNT];
+static int held[PAD_COUNT];
+static Uint32 held_since[PAD_COUNT], next_rep[PAD_COUNT];
 static Button queue[32];
 static int qn;
 
@@ -26,11 +26,11 @@ static void push(Button b)
         queue[qn++] = b;
 }
 
-static int repeats(Button b) { return b == BTN_UP || b == BTN_DOWN || b == BTN_LEFT || b == BTN_RIGHT; }
+static int repeats(Button b) { return b == PAD_UP || b == PAD_DOWN || b == PAD_LEFT || b == PAD_RIGHT; }
 
 static void set_state(Button b, int down, Uint32 now)
 {
-    if (b <= BTN_NONE || b >= BTN_COUNT)
+    if (b <= PAD_NONE || b >= PAD_COUNT)
         return;
     if (down && !held[b]) {
         held[b] = 1;
@@ -71,16 +71,16 @@ int input_open(void)
 static Button key_button(int code)
 {
     switch (code) {
-    case BTN_EAST: return BTN_A;      /* 305 */
-    case BTN_SOUTH: return BTN_B;     /* 304 */
-    case BTN_WEST: return BTN_X;      /* 308 */
-    case BTN_NORTH: return BTN_Y;     /* 307 */
-    case BTN_TL: return BTN_L;
-    case BTN_TR: return BTN_R;
-    case BTN_SELECT: return BTN_SELECT;
-    case BTN_START: return BTN_START;
-    case BTN_MODE: return BTN_MENU;
-    default: return BTN_NONE;
+    case BTN_EAST: return PAD_A;      /* 305 */
+    case BTN_SOUTH: return PAD_B;     /* 304 */
+    case BTN_WEST: return PAD_X;      /* 308 */
+    case BTN_NORTH: return PAD_Y;     /* 307 */
+    case BTN_TL: return PAD_L;
+    case BTN_TR: return PAD_R;
+    case BTN_SELECT: return PAD_SELECT;
+    case BTN_START: return PAD_START;
+    case BTN_MODE: return PAD_MENU;
+    default: return PAD_NONE;
     }
 }
 
@@ -99,16 +99,16 @@ int input_poll(Uint32 now, Button *out, int max)
                 if (ev[i].type == EV_KEY && ev[i].value != 2)
                     set_state(key_button(ev[i].code), ev[i].value, now);
                 else if (ev[i].type == EV_ABS && ev[i].code == ABS_HAT0X) {
-                    set_state(BTN_LEFT, ev[i].value < 0, now);
-                    set_state(BTN_RIGHT, ev[i].value > 0, now);
+                    set_state(PAD_LEFT, ev[i].value < 0, now);
+                    set_state(PAD_RIGHT, ev[i].value > 0, now);
                 } else if (ev[i].type == EV_ABS && ev[i].code == ABS_HAT0Y) {
-                    set_state(BTN_UP, ev[i].value < 0, now);
-                    set_state(BTN_DOWN, ev[i].value > 0, now);
+                    set_state(PAD_UP, ev[i].value < 0, now);
+                    set_state(PAD_DOWN, ev[i].value > 0, now);
                 }
             }
         }
     }
-    for (int b = 1; b < BTN_COUNT; b++) {
+    for (int b = 1; b < PAD_COUNT; b++) {
         if (held[b] && repeats(b) && (Sint32)(now - next_rep[b]) >= 0) {
             push((Button)b);
             next_rep[b] = now + (now - held_since[b] > 1000 ? REPEAT_FAST : REPEAT_RATE);
@@ -123,7 +123,7 @@ int input_poll(Uint32 now, Button *out, int max)
 int input_next_repeat(Uint32 now)
 {
     int best = -1;
-    for (int b = 1; b < BTN_COUNT; b++) {
+    for (int b = 1; b < PAD_COUNT; b++) {
         if (!held[b] || !repeats(b))
             continue;
         int wait = (Sint32)(next_rep[b] - now) > 0 ? (int)(next_rep[b] - now) : 0;
@@ -137,20 +137,20 @@ void input_sdl_key(const SDL_KeyboardEvent *e, Uint32 now)
 {
     if (e->repeat)
         return;
-    Button b = BTN_NONE;
+    Button b = PAD_NONE;
     switch (e->keysym.sym) {
-    case SDLK_UP: b = BTN_UP; break;
-    case SDLK_DOWN: b = BTN_DOWN; break;
-    case SDLK_LEFT: b = BTN_LEFT; break;
-    case SDLK_RIGHT: b = BTN_RIGHT; break;
-    case SDLK_RETURN: case SDLK_a: b = BTN_A; break;
-    case SDLK_BACKSPACE: case SDLK_b: b = BTN_B; break;
-    case SDLK_x: b = BTN_X; break;
-    case SDLK_y: b = BTN_Y; break;
-    case SDLK_q: b = BTN_L; break;
-    case SDLK_e: b = BTN_R; break;
-    case SDLK_s: b = BTN_START; break;
-    case SDLK_m: b = BTN_MENU; break;
+    case SDLK_UP: b = PAD_UP; break;
+    case SDLK_DOWN: b = PAD_DOWN; break;
+    case SDLK_LEFT: b = PAD_LEFT; break;
+    case SDLK_RIGHT: b = PAD_RIGHT; break;
+    case SDLK_RETURN: case SDLK_a: b = PAD_A; break;
+    case SDLK_BACKSPACE: case SDLK_b: b = PAD_B; break;
+    case SDLK_x: b = PAD_X; break;
+    case SDLK_y: b = PAD_Y; break;
+    case SDLK_q: b = PAD_L; break;
+    case SDLK_e: b = PAD_R; break;
+    case SDLK_s: b = PAD_START; break;
+    case SDLK_m: b = PAD_MENU; break;
     default: break;
     }
     set_state(b, e->type == SDL_KEYDOWN, now);
