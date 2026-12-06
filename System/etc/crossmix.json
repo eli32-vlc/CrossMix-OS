@@ -22,6 +22,7 @@
   "SWAP A B": 0,
   "NightMode": "Toggle",
   "STARTUP APP": "MainUI",
+  "LAUNCHER": "Stock",
   "CHECK UPDATE": 1,
   "IN GAME MENU": 1,
   "HAPTICS": 1

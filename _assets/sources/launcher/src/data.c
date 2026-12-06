@@ -571,10 +571,3 @@ int launch_rom(const Item *it)
 }
 
 int launch_app(const Item *it) { return write_cmd(it->path, it->launch, NULL); }
-
-/* trimui/app/preload.sh consumes this flag and lets the stock MainUI run once. */
-int request_classic_menu(void)
-{
-    const char *p = getenv("LAUNCHER_CLASSIC_FLAG");
-    return write_atomic(p && *p ? p : "/tmp/launcher_classic_once", "", 0);
-}

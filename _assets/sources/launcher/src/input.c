@@ -30,7 +30,7 @@ static int repeats(Button b) { return b == BTN_UP || b == BTN_DOWN || b == BTN_L
 
 static void set_state(Button b, int down, Uint32 now)
 {
-    if (b == BTN_NONE)
+    if (b <= BTN_NONE || b >= BTN_COUNT)
         return;
     if (down && !held[b]) {
         held[b] = 1;

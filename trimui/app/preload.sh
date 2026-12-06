@@ -148,6 +148,10 @@ if [ -f "/mnt/SDCARD/trimui/app/cmd_to_run.sh" ]; then
     sync
     /tmp/cmd_to_run.sh
     exit 1
+elif [ -f /tmp/cmd_to_run.sh ]; then
+    # The CrossMix launcher (trimui/app/MainUI) chose a game or app:
+    # skip the stock MainUI, runtrimui.sh runs the command next.
+    exit 0
 else
     exit 1
 fi

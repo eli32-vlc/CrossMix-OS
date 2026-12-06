@@ -269,8 +269,9 @@ static void activate(Uint32 now)
     if (l && items->n > 0) {
         Item *it = &items->v[l->focus];
         if (tab == TAB_SETTINGS) {
-            int ok = it->launch ? launch_app(it) == 0 : request_classic_menu() == 0;
-            if (ok) start_exit();
+            /* No launch command: exit with nothing to run and preload.sh
+             * falls through to the stock MainUI. */
+            if (!it->launch || launch_app(it) == 0) start_exit();
             else show_toast("Could not open this", now);
         } else if (it->is_dir) {
             push_folder(stack[depth - 1].emu, it->path, it->label);

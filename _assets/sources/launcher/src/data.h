@@ -49,7 +49,6 @@ void apps_load(ItemList *out);
 
 int launch_rom(const Item *it);
 int launch_app(const Item *it);
-int request_classic_menu(void);
 int launcher_enabled(void);
 int resume_pending(void);
 
