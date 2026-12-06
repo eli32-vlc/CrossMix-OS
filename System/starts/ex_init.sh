@@ -10,6 +10,15 @@ echo 'SUBSYSTEM=="input", ENV{ID_INPUT}=="", IMPORT{builtin}="input_id"' >/tmp/r
 udevadm control --reload-rules
 udevadm trigger --subsystem-match=input --action=change
 
+# PortMaster scripts need GNU bash; the firmware links /bin/bash to busybox ash.
+cmp -s /mnt/SDCARD/System/lib/libtinfo.so.6 /usr/lib/libtinfo.so.6 || cp /mnt/SDCARD/System/lib/libtinfo.so.6 /usr/lib/libtinfo.so.6
+if ! cmp -s /mnt/SDCARD/System/bin/bash /usr/bin/bash; then
+    cp /mnt/SDCARD/System/bin/bash /usr/bin/bash.new && chmod 755 /usr/bin/bash.new && mv /usr/bin/bash.new /usr/bin/bash || rm -f /usr/bin/bash.new
+fi
+if [ "$(readlink /bin/bash)" != /usr/bin/bash ] && /usr/bin/bash -c 'a=(x y); [ "${a[1]}" = y ]'; then
+    ln -sf /usr/bin/bash /bin/bash
+fi
+
 /mnt/SDCARD/System/bin/ex_update.sh
 
 if [[ "$NETWORK_SSH" == "Y" ]]; then
