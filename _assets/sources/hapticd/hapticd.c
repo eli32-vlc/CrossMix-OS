@@ -49,6 +49,8 @@
 #define SHM_RUMBLELEVEL 12
 #define SHM_RUMBLESWITCH 17
 
+#define MIN_PULSE_MS 8
+
 #define BITS_PER_LONG (sizeof(long) * 8)
 #define NLONGS(x) (((x) + BITS_PER_LONG - 1) / BITS_PER_LONG)
 #define TEST_BIT(bit, arr) (((arr)[(bit) / BITS_PER_LONG] >> ((bit) % BITS_PER_LONG)) & 1UL)
@@ -83,6 +85,7 @@ static struct {
     int shm_err_logged;
     int motor_on;
     enum pulse cur;
+    int level;              /* rumble level of the running pulse */
     int64_t pulse_start, motor_off_at, last_tick;
     int dropping;           /* after SYN_DROPPED until SYN_REPORT */
     int hat[2];
@@ -141,7 +144,8 @@ static void motor_stop(void)
         logmsg("motor off");
 }
 
-static int user_allows_rumble(void)
+/* Returns the user's rumble level (1..5), or 0 when rumble is off. */
+static int user_rumble_level(void)
 {
     if (!st.shm) {
         int id = shmget(cfg.shm_key, SHM_SIZE, 0);
@@ -155,8 +159,19 @@ static int user_allows_rumble(void)
         }
         st.shm = p;
     }
-    return __atomic_load_n(&st.shm[SHM_RUMBLESWITCH], __ATOMIC_ACQUIRE) != 0 &&
-           __atomic_load_n(&st.shm[SHM_RUMBLELEVEL], __ATOMIC_ACQUIRE) > 0;
+    if (__atomic_load_n(&st.shm[SHM_RUMBLESWITCH], __ATOMIC_ACQUIRE) == 0)
+        return 0;
+    int level = __atomic_load_n(&st.shm[SHM_RUMBLELEVEL], __ATOMIC_ACQUIRE);
+    return level < 0 ? 0 : level > 5 ? 5 : level;
+}
+
+/* The motor is on/off only, so strength is pulse length. Level 4 (the
+ * default) plays the configured length; each step changes it by 1/12, and no
+ * pulse drops below the motor's spin-up time. */
+static int pulse_ms(enum pulse type, int level)
+{
+    int ms = cfg.ms[type] * (8 + level) / 12;
+    return ms < MIN_PULSE_MS ? MIN_PULSE_MS : ms;
 }
 
 static void deactivate(void);
@@ -165,6 +180,7 @@ static int ui_alive(void);
 static void pulse(enum pulse type)
 {
     int64_t t = now_ms();
+    int level;
 
     if (st.gpio_fd < 0)
         return;
@@ -173,7 +189,7 @@ static void pulse(enum pulse type)
     if (st.motor_on) {
         /* Upgrade a running tick to an impact; never stack ticks. */
         if (type == PULSE_IMPACT && st.cur != PULSE_IMPACT) {
-            int64_t left = st.pulse_start + cfg.ms[PULSE_IMPACT] - t;
+            int64_t left = st.pulse_start + pulse_ms(PULSE_IMPACT, st.level) - t;
             st.cur = PULSE_IMPACT;
             arm_timer(left > 0 ? (int)left : 1);
             if (cfg.verbose)
@@ -187,16 +203,18 @@ static void pulse(enum pulse type)
         deactivate();
         return;
     }
-    if (!user_allows_rumble())
+    level = user_rumble_level();
+    if (!level)
         return;
     if (gpio_write('1') < 0)
         return;
     st.motor_on = 1;
     st.cur = type;
+    st.level = level;
     st.pulse_start = st.last_tick = t;
-    arm_timer(cfg.ms[type]);
+    arm_timer(pulse_ms(type, level));
     if (cfg.verbose)
-        logmsg("pulse %s %dms", pulse_name[type], cfg.ms[type]);
+        logmsg("pulse %s %dms", pulse_name[type], pulse_ms(type, level));
 }
 
 /* ---------------------------------------------------------------- input */

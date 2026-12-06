@@ -156,6 +156,15 @@ try:
     t0 = time.monotonic(); emit(pad, (e.EV_KEY, e.BTN_EAST, 1)); emit(pad, (e.EV_KEY, e.BTN_EAST, 0)); settle()
     check("rumble back on -> pulse", len(pulses_since(t0)) == 1)
 
+    lens = {}
+    for lvl in (1, 5):
+        shm[12] = lvl; time.sleep(0.15)
+        t0 = time.monotonic(); emit(pad, (e.EV_KEY, e.BTN_EAST, 1)); emit(pad, (e.EV_KEY, e.BTN_EAST, 0)); settle()
+        p = pulses_since(t0); lens[lvl] = p[0][1] if len(p) == 1 else None
+    shm[12] = 4
+    check("rumblelevel scales pulse length (1 shorter than 5, both felt)",
+          lens[1] and lens[5] and 12 <= lens[1] < lens[5], f"level1 {lens[1]} ms, level5 {lens[5]} ms")
+
     st0 = open(f"/proc/{daemon.pid}/stat").read().split(); time.sleep(3)
     st1 = open(f"/proc/{daemon.pid}/stat").read().split()
     ticks = sum(int(st1[i]) - int(st0[i]) for i in (13, 14))

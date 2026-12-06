@@ -16,7 +16,7 @@ eval $(
         VNC_enabled=\(.["VNC"]//0)
         IngameMenu_enabled=\(.["IN GAME MENU"]//1)
         SmartLed_enabled=\(.["SMARTLED"]//0)
-        Haptics_enabled=\(.["HAPTICS"]//0)
+        Haptics_enabled=\(.["HAPTICS"]//1)
         StartupApp=\(.["STARTUP APP"]//"MainUI")
         CheckUpdate=\(.["CHECK UPDATE"]//1)
         "' "/mnt/SDCARD/System/etc/crossmix.json"
