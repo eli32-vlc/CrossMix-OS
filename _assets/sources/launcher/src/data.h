@@ -73,7 +73,4 @@ char *tools_root(void);
 void tools_load(const char *folder, ItemList *out);
 int launch_tool(const char *script, const char *arg);
 
-/* Drops the stock menu's per-system game list caches. */
-void roms_cache_clear(void);
-
 #endif

@@ -899,21 +899,3 @@ int launch_tool(const char *script, const char *arg)
     free(dir);
     return r;
 }
-
-void roms_cache_clear(void)
-{
-    char *roms = join(sd_root(), "Roms");
-    DIR *d = opendir(roms);
-    struct dirent *de;
-    while (d && (de = readdir(d))) {
-        if (de->d_name[0] == '.')
-            continue;
-        char *p = strfmt("%s/%s/%s_cache7.db", roms, de->d_name, de->d_name);
-        if (unlink(p) != 0 && errno != ENOENT)
-            fprintf(stderr, "launcher: cannot remove %s: %s\n", p, strerror(errno));
-        free(p);
-    }
-    if (d)
-        closedir(d);
-    free(roms);
-}

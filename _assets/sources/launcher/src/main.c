@@ -440,7 +440,6 @@ static void run_tool(const Item *it, Uint32 now)
 
 static void refresh_games(Uint32 now)
 {
-    roms_cache_clear();
     while (depth > 0)
         pop_folder();
     emus_free(&emus);
