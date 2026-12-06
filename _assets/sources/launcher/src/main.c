@@ -408,6 +408,8 @@ static void tools_restore(void)
 
 static void open_tools(Uint32 now)
 {
+    while (tdepth > 0)
+        tools_pop();
     char *root = tools_root();
     char *db = strfmt("%s/Menu_cache7.db", root);
     if (access(db, F_OK) == 0) {
