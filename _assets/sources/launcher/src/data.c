@@ -605,7 +605,7 @@ static void recents_add(const Item *it)
     free(buf); free(line); free(old); free(path); free(drom); free(dlaunch); free(dimg);
 }
 
-static int launch_with(const Item *it);
+static int launch_with(const Item *it, const Item *recent);
 
 int favourite_toggle(const Item *it)
 {
@@ -697,12 +697,12 @@ int launch_rom(const Item *it)
     Item use = *it;
     if (own)
         use.launch = own;
-    int r = launch_with(&use);
+    int r = launch_with(&use, it);
     free(own);
     return r;
 }
 
-static int launch_with(const Item *it)
+static int launch_with(const Item *it, const Item *recent)
 {
     char *dir = strdup(it->launch);
     char *slash = strrchr(dir, '/');
@@ -711,7 +711,7 @@ static int launch_with(const Item *it)
     int r = write_cmd(dir, it->launch, it->path);
     free(dir);
     if (r == 0)
-        recents_add(it);
+        recents_add(recent);
     return r;
 }
 
