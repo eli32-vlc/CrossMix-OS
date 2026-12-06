@@ -14,7 +14,6 @@ mkdir -p /mnt/SDCARD/System/etc
 if [ ! -f "/mnt/SDCARD/System/etc/crossmix.json" ]; then
   touch "/mnt/SDCARD/System/etc/crossmix.json"
 fi
-sync
 
 ####################################### For testing :
 # rm "$database_file"
@@ -54,7 +53,6 @@ fi
 /mnt/SDCARD/System/usr/trimui/scripts/infoscreen.sh -m "$LaunchMessage"
 
 cp /mnt/SDCARD/Apps/SystemTools/GoTo_SystemTools_List.json /tmp/state.json
-sync
 
 # We re-create the database only if it doesn't exist...
 if [ -f "$database_file" ]; then

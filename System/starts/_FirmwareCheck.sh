@@ -4,7 +4,8 @@ PATH="/mnt/SDCARD/System/bin:/mnt/SDCARD/System/usr/trimui/scripts/:$PATH"
 export LD_LIBRARY_PATH="/mnt/SDCARD/System/lib:/usr/trimui/lib:$LD_LIBRARY_PATH"
 
 
-if ! read -r current_device </etc/trimui_device.txt; then
+read -r current_device </etc/trimui_device.txt
+if [ -z "$current_device" ]; then
     RES=$(fbset | awk '/geometry/ {print $2 "x" $3}')
     if [ "$RES" = "1280x720" ]; then
         current_device="tsp"

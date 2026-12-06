@@ -85,7 +85,8 @@ fi
 
 # Validate core count if provided
 if [ -n "$active_cores" ]; then
-	total_cores=$(ls -d /sys/devices/system/cpu/cpu[0-3]* 2>/dev/null | wc -l)
+	set -- /sys/devices/system/cpu/cpu[0-3]*
+	[ -e "$1" ] && total_cores=$# || total_cores=0
 	if [ "$active_cores" -lt 1 ] || [ "$active_cores" -gt "$total_cores" ]; then
 		echo "cpufreq.sh: Invalid active core count."
 		exit 1
@@ -99,7 +100,8 @@ echo "Setting CPU frequency to $governor, $min_freq - $max_freq kHz."
 
 # Apply frequency settings
 echo $governor >/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
-if [ $min_freq -gt "$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq)" ]; then
+read -r current_max_freq </sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq
+if [ $min_freq -gt "$current_max_freq" ]; then
 	echo $max_freq >/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq
 	echo $min_freq >/sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq
 else
@@ -111,7 +113,6 @@ fi
 if [ -n "$active_cores" ]; then
 	i=0
 	for cpu_path in /sys/devices/system/cpu/cpu[0-3]*; do
-		cpu_id=$(basename $cpu_path | sed 's/cpu//')
 		if [ "$i" -lt "$active_cores" ]; then
 			echo 1 > "$cpu_path/online" 2>/dev/null
 		else

@@ -25,14 +25,28 @@ PM_DIR="/mnt/SDCARD/Apps/PortMaster/PortMaster"
 
 # Input variables
 ROM_REAL_PATH=$(realpath "$1")
-EMU_DIR="$(echo "$0" | sed -E 's|(.*Emus/[^/]+)/.*|\1|')"
+case "$0" in
+*Emus/[!/]*/*)
+    emu_parent="${0%Emus/[!/]*/*}"
+    emu_name="${0#"$emu_parent"Emus/}"
+    EMU_DIR="${emu_parent}Emus/${emu_name%%/*}"
+    ;;
+*) EMU_DIR="$0" ;;
+esac
 if [ "${1#"/tmp/folderspoof/"}" != "$1" ]; then
-    ROM_DIR=$(dirname "$1")
+    ROM_DIR="${1%/*}"
 else
-    ROM_DIR=$(echo "$1" | sed -E 's|(.*Roms/[^/]+)/.*|\1|')
+    case "$1" in
+    *Roms/[!/]*/*)
+        rom_parent="${1%Roms/[!/]*/*}"
+        rom_system="${1#"$rom_parent"Roms/}"
+        ROM_DIR="${rom_parent}Roms/${rom_system%%/*}"
+        ;;
+    *) ROM_DIR="$1" ;;
+    esac
 fi
 
-ROM_FILENAME=$(basename "$1")
+ROM_FILENAME="${1##*/}"
 ROM_FILENAME_NOEXT=${ROM_FILENAME%.*}
 
 printf "\n"

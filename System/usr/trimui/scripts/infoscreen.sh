@@ -69,7 +69,9 @@ font_file="/mnt/SDCARD/System/resources/DejaVuSans.ttf"
 font_size=35
 color="220,220,220"
 
-Current_Theme=$(basename "$(/usr/trimui/bin/systemval theme)")
+Current_Theme=$(/usr/trimui/bin/systemval theme)
+Current_Theme="${Current_Theme%/}"
+Current_Theme="${Current_Theme##*/}"
 if [ "$Current_Theme" = "res" ]; then
     Current_Theme="CrossMix - OS"
 fi
@@ -144,10 +146,13 @@ determine_image_path() {
 
     # Check if image is a full path
     if [ -f "$image_name" ]; then
-        base_path=$(dirname "$image_name")
+        case "$image_name" in
+        */*) base_path="${image_name%/*}" ;;
+        *) base_path="." ;;
+        esac
 
         # Check if themed image exists
-        themed_image="$base_path/style_$CrossMix_Style/$(basename "$image_name")"
+        themed_image="$base_path/style_$CrossMix_Style/${image_name##*/}"
         if [ -f "$themed_image" ]; then
             echo "$themed_image"
             return

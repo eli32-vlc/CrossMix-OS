@@ -4,9 +4,8 @@ if [ -n "$2" ]; then
 fi
 
 rom_path_after_roms=${ROM_REAL_PATH#*/Roms/}
-subdir_count=$(echo "$rom_path_after_roms" | grep -o '/' | wc -l)
-
-if [ "$subdir_count" -gt 1 ]; then
+case "$rom_path_after_roms" in
+*/*/*)
     ROM_DIRECTORY=${ROM_REAL_PATH%/*}
     first_subdir=${rom_path_after_roms%%/*}
     SPOOFING_DIRECTORY="/tmp/folderspoof/$ROM_FILENAME_NOEXT/$first_subdir"
@@ -16,24 +15,11 @@ if [ "$subdir_count" -gt 1 ]; then
     mkdir -p "$SPOOFING_DIRECTORY"
     mount -o bind "$ROM_DIRECTORY" "$SPOOFING_DIRECTORY"
 
-    POST_RUN_SCRIPT="/tmp/folderspoof/${ROM_FILENAME_NOEXT}_postrun.sh"
-    cat <<EOF >"$POST_RUN_SCRIPT"
-while kill -0 "$$" 2>/dev/null; do
-  sleep 2
-done
-sync
-umount "$SPOOFING_DIRECTORY"
-if [ \$? = 0 ]; then
-  sleep 1
-  rmdir "$SPOOFING_DIRECTORY"
-  rmdir "/tmp/folderspoof/$ROM_FILENAME_NOEXT"
-fi
-rm "${POST_RUN_SCRIPT}"
-EOF
-
-    chmod a+x "$POST_RUN_SCRIPT"
-    "$POST_RUN_SCRIPT" &
-
-    exec "$0" "$SPOOFING_DIRECTORY/$ROM_FILENAME" "alreadydone"
-    exit
-fi
+    "$0" "$SPOOFING_DIRECTORY/$ROM_FILENAME" "alreadydone"
+    launcher_status=$?
+    if umount "$SPOOFING_DIRECTORY"; then
+        rmdir "$SPOOFING_DIRECTORY" "/tmp/folderspoof/$ROM_FILENAME_NOEXT"
+    fi
+    exit $launcher_status
+    ;;
+esac

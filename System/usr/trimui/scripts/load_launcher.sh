@@ -1,9 +1,23 @@
 export PATH="/mnt/SDCARD/System/usr/trimui/scripts/:/mnt/SDCARD/System/bin:${PATH:+:$PATH}"
 export LD_LIBRARY_PATH="/usr/trimui/lib:${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
-EMU_DIR="$(echo "$0" | sed -E 's|(.*Emus/[^/]+)/.*|\1|')"
-ROM_DIR="$(echo "$1" | sed -E 's|(.*Roms/[^/]+)/.*|\1|')"
-GAME=$(basename "$1")
+case "$0" in
+*Emus/[!/]*/*)
+    emu_parent="${0%Emus/[!/]*/*}"
+    emu_name="${0#"$emu_parent"Emus/}"
+    EMU_DIR="${emu_parent}Emus/${emu_name%%/*}"
+    ;;
+*) EMU_DIR="$0" ;;
+esac
+case "$1" in
+*Roms/[!/]*/*)
+    rom_parent="${1%Roms/[!/]*/*}"
+    rom_system="${1#"$rom_parent"Roms/}"
+    ROM_DIR="${rom_parent}Roms/${rom_system%%/*}"
+    ;;
+*) ROM_DIR="$1" ;;
+esac
+GAME="${1##*/}"
 
 export Game_cfg="$ROM_DIR/.games_config/${GAME%.*}.cfg"
 export Emu_cfg="$EMU_DIR/launchers.cfg"
@@ -27,12 +41,11 @@ if [ -n "$Launcher_name" ]; then
 
 else
     # Look for the first valid launcher in launchlist
-    if jq -e ".launchlist" "$EMU_DIR/config.json" >/dev/null 2>&1; then
-        while read launcher; do
-            Launcher_name=$(echo "$launcher" | jq -r '.name')
-            Launcher_command=$(echo "$launcher" | jq -r '.launch')
-            if [ -n "$Launcher_command" ]; then break; fi
-        done < <(jq -c '.launchlist[]' "$EMU_DIR/config.json")
+    if launcher=$(jq -er 'first(.launchlist[] | select(.launch != "")) | "\(.name)\n\(.launch)"' "$EMU_DIR/config.json" 2>/dev/null); then
+        Launcher_name="${launcher%%
+*}"
+        Launcher_command="${launcher#*
+}"
     else
         # Else use launch.sh as fallback
         Launcher_name=Default

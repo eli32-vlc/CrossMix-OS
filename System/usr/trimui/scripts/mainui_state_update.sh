@@ -40,7 +40,6 @@ EOF
             "$json_file" >"$json_file.tmp" && mv "$json_file.tmp" "$json_file"
     fi
     sync
-    sleep 0.1
 }
 
 mainui_state_update "$1" "$2"
