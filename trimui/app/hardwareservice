@@ -1,0 +1,5 @@
+#!/bin/sh
+# runtrimui.sh starts system services from /mnt/SDCARD/trimui/app when it
+# holds a MainUI (the CrossMix launcher); run the firmware copies.
+cd /usr/trimui/bin || exit 1
+LD_LIBRARY_PATH=/usr/trimui/lib exec ./hardwareservice "$@"

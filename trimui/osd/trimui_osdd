@@ -1,0 +1,5 @@
+#!/bin/sh
+# runtrimui.sh starts trimui_osdd from /mnt/SDCARD/trimui/osd when
+# /mnt/SDCARD/trimui/app holds a MainUI; run the firmware copy.
+cd /usr/trimui/osd || exit 1
+LD_LIBRARY_PATH=/usr/trimui/lib exec ./trimui_osdd "$@"
