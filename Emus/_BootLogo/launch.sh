@@ -118,7 +118,6 @@ if [ -f "$SOURCE_FILE" ]; then
     sync
     sleep 0.5
     sync
-    [ "$silent" -eq 0 ] && cp /mnt/SDCARD/Apps/BootLogo/GoBackTo_Apps.json /tmp/state.json
     sync
 
     ################# End of flash #################

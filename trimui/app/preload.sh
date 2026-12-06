@@ -19,7 +19,7 @@ if [ -f "/mnt/SDCARD/trimui/app/cmd_to_run.sh" ]; then
     if [ "$resume_at_boot" -eq 0 ]; then
         rm /mnt/SDCARD/trimui/app/cmd_to_run.sh
         echo "The value of 'RESUME AT BOOT' is 0."
-        exit 1
+        exit 0
     fi
 
     cd /usr/trimui/bin/
@@ -143,14 +143,15 @@ if [ -f "/mnt/SDCARD/trimui/app/cmd_to_run.sh" ]; then
         exit
     fi
 
+    # runtrimui.sh runs /tmp/cmd_to_run.sh next, then the CrossMix launcher.
     cp /mnt/SDCARD/trimui/app/cmd_to_run.sh /tmp/cmd_to_run.sh
     rm /mnt/SDCARD/trimui/app/cmd_to_run.sh
     sync
-    /tmp/cmd_to_run.sh
-    exit 1
-elif [ -f /tmp/cmd_to_run.sh ]; then
-    # The CrossMix launcher (trimui/app/MainUI) chose a game or app:
-    # skip the stock MainUI, runtrimui.sh runs the command next.
+    exit 0
+elif [ -x /mnt/SDCARD/trimui/app/MainUI ]; then
+    # The CrossMix launcher (trimui/app/MainUI) chose a game or app, quit or
+    # crashed: never fall back to the stock MainUI; runtrimui.sh runs
+    # /tmp/cmd_to_run.sh if there is one and starts the launcher again.
     exit 0
 else
     exit 1
