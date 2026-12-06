@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <linux/input.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -17,6 +18,8 @@
 static int fd = -1;
 static int held[PAD_COUNT];
 static Uint32 held_since[PAD_COUNT], next_rep[PAD_COUNT];
+static struct input_absinfo stick[2];  /* left stick X, Y; maximum 0 = none */
+static int hat[2], stick_v[2], stick_dir[2];
 static Button queue[32];
 static int qn;
 
@@ -58,6 +61,9 @@ int input_open(void)
             continue;
         if (ioctl(f, EVIOCGNAME(sizeof name - 1), name) >= 0 && !strcmp(name, PAD_NAME)) {
             fd = f;
+            for (int i = 0; i < 2; i++)
+                if (ioctl(f, EVIOCGABS(ABS_X + i), &stick[i]) < 0)
+                    memset(&stick[i], 0, sizeof stick[i]);
             break;
         }
         close(f);
@@ -84,6 +90,36 @@ static Button key_button(int code)
     }
 }
 
+/* The stick counts as a D-pad press past half travel and lets go below 30%,
+ * along its dominant axis only so diagonals don't move two ways. */
+static void stick_update(void)
+{
+    int off[2];
+    for (int i = 0; i < 2; i++) {
+        int half = (stick[i].maximum - stick[i].minimum) / 2;
+        off[i] = half > 0 ? (stick_v[i] - (stick[i].minimum + half)) * 100 / half : 0;
+    }
+    int dom = abs(off[0]) >= abs(off[1]) ? 0 : 1;
+    for (int i = 0; i < 2; i++) {
+        int a = abs(off[i]), d = off[i] < 0 ? -1 : 1;
+        if (i != dom || a < 30)
+            stick_dir[i] = 0;
+        else if (a > 50)
+            stick_dir[i] = d;
+        else if (stick_dir[i] != d)
+            stick_dir[i] = 0;
+    }
+}
+
+static void dirs_update(Uint32 now)
+{
+    int x = hat[0] ? hat[0] : stick_dir[0], y = hat[1] ? hat[1] : stick_dir[1];
+    set_state(PAD_LEFT, x < 0, now);
+    set_state(PAD_RIGHT, x > 0, now);
+    set_state(PAD_UP, y < 0, now);
+    set_state(PAD_DOWN, y > 0, now);
+}
+
 int input_poll(Uint32 now, Button *out, int max)
 {
     if (fd >= 0) {
@@ -98,12 +134,13 @@ int input_poll(Uint32 now, Button *out, int max)
             for (size_t i = 0; i < (size_t)n / sizeof ev[0]; i++) {
                 if (ev[i].type == EV_KEY && ev[i].value != 2)
                     set_state(key_button(ev[i].code), ev[i].value, now);
-                else if (ev[i].type == EV_ABS && ev[i].code == ABS_HAT0X) {
-                    set_state(PAD_LEFT, ev[i].value < 0, now);
-                    set_state(PAD_RIGHT, ev[i].value > 0, now);
-                } else if (ev[i].type == EV_ABS && ev[i].code == ABS_HAT0Y) {
-                    set_state(PAD_UP, ev[i].value < 0, now);
-                    set_state(PAD_DOWN, ev[i].value > 0, now);
+                else if (ev[i].type == EV_ABS && (ev[i].code == ABS_HAT0X || ev[i].code == ABS_HAT0Y)) {
+                    hat[ev[i].code - ABS_HAT0X] = ev[i].value < 0 ? -1 : ev[i].value > 0;
+                    dirs_update(now);
+                } else if (ev[i].type == EV_ABS && (ev[i].code == ABS_X || ev[i].code == ABS_Y)) {
+                    stick_v[ev[i].code - ABS_X] = ev[i].value;
+                    stick_update();
+                    dirs_update(now);
                 }
             }
         }
