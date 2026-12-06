@@ -200,6 +200,18 @@ static int count_roms(const char *dir, const char *exts)
     return n;
 }
 
+static void emu_free(Emu *e)
+{
+    free(e->label); free(e->dir); free(e->name); free(e->launch);
+    free(e->rompath); free(e->imgpath); free(e->icon); free(e->exts);
+    for (int i = 0; i < e->ncores; i++) {
+        free(e->core_name[i]);
+        free(e->core_launch[i]);
+    }
+    free(e->core_name);
+    free(e->core_launch);
+}
+
 static int emu_cmp(const void *a, const void *b)
 {
     return strcasecmp(((const Emu *)a)->label, ((const Emu *)b)->label);
@@ -245,11 +257,24 @@ void emus_load(EmuList *out)
         e.exts = strfmt("|%s|", ext ? ext : "");
         for (char *c = e.exts; *c; c++)
             *c = (char)tolower((unsigned char)*c);
+        const cJSON *ll = cJSON_GetObjectItemCaseSensitive(j, "launchlist");
+        int nl = cJSON_IsArray(ll) ? cJSON_GetArraySize(ll) : 0;
+        if (nl > 0) {
+            e.core_name = calloc((size_t)nl, sizeof(char *));
+            e.core_launch = calloc((size_t)nl, sizeof(char *));
+            const cJSON *c;
+            cJSON_ArrayForEach(c, ll) {
+                const char *cn = jstr(c, "name"), *cl = jstr(c, "launch");
+                if (!cn || !cl)
+                    continue;
+                e.core_name[e.ncores] = strdup(cn);
+                e.core_launch[e.ncores++] = resolve(dir, cl);
+            }
+        }
         cJSON_Delete(j);
         e.count = count_roms(e.rompath, e.exts);
         if (e.count == 0) {
-            free(e.label); free(e.dir); free(e.name); free(e.launch);
-            free(e.rompath); free(e.imgpath); free(e.icon); free(e.exts);
+            emu_free(&e);
             continue;
         }
         if (out->n == cap) {
@@ -265,11 +290,8 @@ void emus_load(EmuList *out)
 
 void emus_free(EmuList *l)
 {
-    for (int i = 0; i < l->n; i++) {
-        Emu *e = &l->v[i];
-        free(e->label); free(e->dir); free(e->name); free(e->launch);
-        free(e->rompath); free(e->imgpath); free(e->icon); free(e->exts);
-    }
+    for (int i = 0; i < l->n; i++)
+        emu_free(&l->v[i]);
     free(l->v);
     l->v = NULL;
     l->n = 0;
@@ -360,6 +382,32 @@ void roms_load(const Emu *e, const char *folder, ItemList *out)
             it->img = strfmt("%s%s/%s.png", e->imgpath, sub, it->label);
     }
     closedir(d);
+    qsort(out->v, (size_t)out->n, sizeof(Item), item_cmp);
+}
+
+static void index_dir(const Emu *e, const char *folder, ItemList *out)
+{
+    ItemList here;
+    roms_load(e, folder, &here);
+    for (int i = 0; i < here.n; i++) {
+        Item *src = &here.v[i];
+        if (src->is_dir) {
+            index_dir(e, src->path, out);
+            continue;
+        }
+        Item *it = items_push(out);
+        *it = *src;
+        it->sublabel = strdup(e->label);
+        memset(src, 0, sizeof *src);
+    }
+    items_free(&here);
+}
+
+void roms_index(const EmuList *emus, ItemList *out)
+{
+    memset(out, 0, sizeof *out);
+    for (int i = 0; i < emus->n; i++)
+        index_dir(&emus->v[i], emus->v[i].rompath, out);
     qsort(out->v, (size_t)out->n, sizeof(Item), item_cmp);
 }
 
@@ -557,7 +605,104 @@ static void recents_add(const Item *it)
     free(buf); free(line); free(old); free(path); free(drom); free(dlaunch); free(dimg);
 }
 
+static int launch_with(const Item *it);
+
+int favourite_toggle(const Item *it)
+{
+    char *path = join(sd_root(), "Roms/favourite2.json");
+    char *old = read_file(path, NULL);
+    char *drom = on_device(it->path);
+    char *buf = NULL;
+    size_t len = 0;
+    FILE *f = open_memstream(&buf, &len);
+    int found = 0;
+    if (old) {
+        char *save = NULL;
+        for (char *l = strtok_r(old, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
+            cJSON *o = cJSON_Parse(l);
+            const char *rp = o ? jstr(o, "rompath") : NULL;
+            if (rp && !strcmp(rp, drom))
+                found = 1;
+            else
+                fprintf(f, "%s\n", l);
+            cJSON_Delete(o);
+        }
+    }
+    if (!found) {
+        /* Same keys, in the same order, as the stock MainUI writes. */
+        char *dlaunch = on_device(it->launch);
+        char *dimg = it->img ? on_device(it->img) : strdup("");
+        cJSON *j = cJSON_CreateObject();
+        cJSON_AddStringToObject(j, "label", it->label);
+        cJSON_AddStringToObject(j, "launch", dlaunch);
+        cJSON_AddNumberToObject(j, "type", 23);
+        cJSON_AddStringToObject(j, "rompath", drom);
+        cJSON_AddStringToObject(j, "imgpath", dimg);
+        cJSON_AddStringToObject(j, "sublabel", it->sublabel ? it->sublabel : "");
+        char *line = cJSON_PrintUnformatted(j);
+        fprintf(f, "%s\n", line);
+        cJSON_Delete(j);
+        free(line); free(dlaunch); free(dimg);
+    }
+    fclose(f);
+    int r = write_atomic(path, buf, len);
+    free(buf); free(old); free(path); free(drom);
+    return r < 0 ? -1 : !found;
+}
+
+static cJSON *cores;
+
+static const char *cores_file(void)
+{
+    static char *p;
+    if (!p)
+        p = join(sd_root(), "System/etc/launcher_cores.json");
+    return p;
+}
+
+const char *core_get(const char *rompath)
+{
+    if (!cores) {
+        cores = read_json(cores_file());
+        if (!cores)
+            cores = cJSON_CreateObject();
+    }
+    char *drom = on_device(rompath);
+    const char *v = jstr(cores, drom);
+    free(drom);
+    return v;
+}
+
+int core_set(const char *rompath, const char *launch)
+{
+    core_get(rompath);
+    char *drom = on_device(rompath);
+    cJSON_DeleteItemFromObjectCaseSensitive(cores, drom);
+    if (launch) {
+        char *dl = on_device(launch);
+        cJSON_AddStringToObject(cores, drom, dl);
+        free(dl);
+    }
+    free(drom);
+    char *text = cJSON_Print(cores);
+    int r = write_atomic(cores_file(), text, strlen(text));
+    free(text);
+    return r;
+}
+
 int launch_rom(const Item *it)
+{
+    const char *chosen = core_get(it->path);
+    char *own = chosen ? sd_path(chosen) : NULL;
+    Item use = *it;
+    if (own)
+        use.launch = own;
+    int r = launch_with(&use);
+    free(own);
+    return r;
+}
+
+static int launch_with(const Item *it)
 {
     char *dir = strdup(it->launch);
     char *slash = strrchr(dir, '/');

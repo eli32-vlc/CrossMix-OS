@@ -11,6 +11,8 @@ typedef struct {
     char *icon;    /* absolute icon path */
     char *exts;    /* "|gba|zip|" */
     int count;
+    int ncores;    /* launchlist entries */
+    char **core_name, **core_launch;
 } Emu;
 
 typedef struct {
@@ -47,6 +49,17 @@ void recents_load(const EmuList *emus, ItemList *out);
 void favourites_load(const EmuList *emus, ItemList *out);
 void apps_load(ItemList *out);
 
+/* Every ROM of every system, for search. */
+void roms_index(const EmuList *emus, ItemList *out);
+
+/* favourite2.json: 1 when added, 0 when removed, -1 on error. */
+int favourite_toggle(const Item *it);
+
+/* Per-game emulator choice (System/etc/launcher_cores.json). NULL = default. */
+const char *core_get(const char *rompath);
+int core_set(const char *rompath, const char *launch);
+
+/* Uses the per-game emulator choice when there is one. */
 int launch_rom(const Item *it);
 int launch_app(const Item *it);
 int launcher_enabled(void);

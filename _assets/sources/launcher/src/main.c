@@ -45,6 +45,9 @@ static const Col C_TER = {235, 235, 245, 92};
 static const Col C_PILL = {242, 242, 247, 255};
 static const Col C_PILL_TEXT = {0, 0, 0, 255};
 static const Col C_TRACK = {28, 28, 30, 255};
+static const Col C_STAR = {255, 214, 10, 255};
+static const Col C_ACCENT = {10, 132, 255, 255};
+static const Col C_SHEET = {28, 28, 30, 255};
 
 enum { TAB_RECENTS, TAB_FAVS, TAB_GAMES, TAB_APPS, TAB_SETTINGS, TAB_COUNT };
 static const char *TAB_NAMES[TAB_COUNT] = {"Recents", "Favorites", "Games", "Apps", "Settings"};
@@ -86,6 +89,31 @@ static int exiting, dirty = 1;
 static char toast[128];
 static Uint32 toast_until;
 static float ga = 1, gx;   /* content alpha and x offset for the frame being drawn */
+
+/* "Play with" sheet: pick the emulator for one game. */
+static struct {
+    int open;
+    Item item;          /* borrowed from the list it was opened on */
+    const Emu *emu;
+    ItemList opts;      /* opts.v[0] is the system default */
+    int current;
+    List list;
+    Spring y;           /* 0 hidden, 1 shown */
+} sheet;
+
+/* Search: on-screen keyboard on the right, results on the left. */
+#define KB_COLS 7
+typedef struct { const char *label; char ch; int row, col, span; } Key;
+static Key keys[40];
+static int nkeys;
+static struct {
+    int open, in_results, key, indexed;
+    char q[64];
+    ItemList index;     /* every ROM, owned */
+    ItemList res;       /* items copied from index, not owned */
+    List list;
+    Spring a, kx, ky, kw;
+} search;
 
 /* ---------- small helpers ---------- */
 
@@ -297,10 +325,305 @@ static void activate(Uint32 now)
     }
 }
 
+/* ---------- favourites, sheet, search ---------- */
+
+static int is_fav(const char *path)
+{
+    for (int i = 0; i < favs.n; i++)
+        if (!strcmp(favs.v[i].path, path))
+            return 1;
+    return 0;
+}
+
+static Item *focused_rom(void)
+{
+    ItemList *items = NULL;
+    List *l;
+    if (search.open) {
+        if (!search.in_results || search.res.n == 0)
+            return NULL;
+        items = &search.res;
+        l = &search.list;
+    } else {
+        l = cur_list(&items);
+        if (!l || tab == TAB_SETTINGS || items->n == 0)
+            return NULL;
+    }
+    Item *it = &items->v[l->focus];
+    return it->is_dir ? NULL : it;
+}
+
+static void toggle_favourite(Uint32 now)
+{
+    Item *it = focused_rom();
+    if (!it)
+        return;
+    int r = favourite_toggle(it);
+    if (r < 0) {
+        show_toast("Could not save favorites", now);
+        return;
+    }
+    show_toast(r ? "Added to Favorites" : "Removed from Favorites", now);
+    int focus = l_favs.focus;
+    items_free(&favs);
+    favourites_load(&emus, &favs);
+    list_init(&l_favs, favs.n);
+    l_favs.focus = focus < favs.n ? focus : favs.n > 0 ? favs.n - 1 : 0;
+    list_follow(&l_favs, list_vis());
+    spring_snap(&l_favs.fy, (float)l_favs.focus);
+    haptic_play(HAPTIC_CONFIRM, now);
+}
+
+static void sheet_open(Uint32 now)
+{
+    Item *it = focused_rom();
+    const Emu *e = it ? emu_for_rom(&emus, it->path) : NULL;
+    if (!e || e->ncores == 0) {
+        if (it)
+            show_toast("This system has one emulator", now);
+        return;
+    }
+    items_free(&sheet.opts);
+    sheet.item = *it;
+    sheet.emu = e;
+    const char *chosen = core_get(it->path);
+    char *own = chosen ? sd_path(chosen) : NULL;
+    sheet.current = 0;
+    sheet.opts.cap = e->ncores + 1;
+    sheet.opts.v = calloc((size_t)sheet.opts.cap, sizeof(Item));
+    sheet.opts.v[sheet.opts.n++].label = strdup("Default");
+    for (int i = 0; i < e->ncores; i++) {
+        if (own && !strcmp(own, e->core_launch[i]))
+            sheet.current = i + 1;
+        sheet.opts.v[sheet.opts.n++].label = strdup(e->core_name[i]);
+    }
+    free(own);
+    list_init(&sheet.list, sheet.opts.n);
+    sheet.list.focus = sheet.current;
+    spring_snap(&sheet.list.fy, (float)sheet.current);
+    list_follow(&sheet.list, 6);
+    spring_snap(&sheet.list.scroll, sheet.list.scroll.target);
+    sheet.open = 1;
+    spring_set(&sheet.y, 1);
+    haptic_play(HAPTIC_CONFIRM, now);
+}
+
+static void sheet_close(void) { spring_set(&sheet.y, 0); }
+
+static void sheet_handle(Button b, Uint32 now)
+{
+    if (sheet.y.target == 0)
+        return;
+    int moved = 0;
+    switch (b) {
+    case BTN_UP: moved = list_move(&sheet.list, -1, 6); break;
+    case BTN_DOWN: moved = list_move(&sheet.list, 1, 6); break;
+    case BTN_B: case BTN_X: sheet_close(); break;
+    case BTN_A: {
+        int i = sheet.list.focus;
+        if (core_set(sheet.item.path, i == 0 ? NULL : sheet.emu->core_launch[i - 1]) != 0) {
+            show_toast("Could not save the emulator choice", now);
+            break;
+        }
+        haptic_play(HAPTIC_CONFIRM, now);
+        if (launch_rom(&sheet.item) == 0)
+            start_exit();
+        else
+            show_toast("Could not start the game", now);
+        sheet_close();
+        return;
+    }
+    default: break;
+    }
+    if (moved)
+        haptic_play(HAPTIC_TICK, now);
+}
+
+static void keys_build(void)
+{
+    static char chars[37] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    static char labels[36][2];
+    for (int i = 0; i < 36; i++) {
+        labels[i][0] = chars[i];
+        keys[nkeys++] = (Key){labels[i], chars[i], i / KB_COLS, i % KB_COLS, 1};
+    }
+    /* Row 5 starts with "9"; space and delete share the rest of it. */
+    keys[nkeys++] = (Key){"Space", ' ', 5, 1, 3};
+    keys[nkeys++] = (Key){"\xE2\x8C\xAB", '\b', 5, 4, 3};
+}
+
+static int str_has(const char *hay, const char *needle, size_t n)
+{
+    for (; *hay; hay++)
+        if (!strncasecmp(hay, needle, n))
+            return 1;
+    return 0;
+}
+
+/* Every space-separated word of the query must appear in the name. */
+static int search_match(const char *label)
+{
+    const char *w = search.q;
+    while (*w) {
+        while (*w == ' ') w++;
+        size_t n = strcspn(w, " ");
+        if (n && !str_has(label, w, n))
+            return 0;
+        w += n;
+    }
+    return 1;
+}
+
+static void search_run(void)
+{
+    search.res.n = 0;
+    if (search.q[strspn(search.q, " ")]) {
+        for (int i = 0; i < search.index.n; i++) {
+            if (!search_match(search.index.v[i].label))
+                continue;
+            if (search.res.n == search.res.cap) {
+                search.res.cap = search.res.cap ? search.res.cap * 2 : 64;
+                search.res.v = realloc(search.res.v, sizeof(Item) * (size_t)search.res.cap);
+            }
+            search.res.v[search.res.n++] = search.index.v[i];
+        }
+    }
+    list_init(&search.list, search.res.n);
+    if (!search.res.n)
+        search.in_results = 0;
+}
+
+static void key_place(void)
+{
+    const Key *k = &keys[search.key];
+    spring_set(&search.kx, (float)k->col);
+    spring_set(&search.ky, (float)k->row);
+    spring_set(&search.kw, (float)k->span);
+}
+
+static void search_open(Uint32 now)
+{
+    if (!search.indexed) {
+        roms_index(&emus, &search.index);
+        search.indexed = 1;
+    }
+    search.open = 1;
+    search.in_results = 0;
+    spring_set(&search.a, 1);
+    key_place();
+    spring_snap(&search.kx, search.kx.target);
+    spring_snap(&search.ky, search.ky.target);
+    spring_snap(&search.kw, search.kw.target);
+    search_run();
+    haptic_play(HAPTIC_CONFIRM, now);
+}
+
+static void search_close(void) { spring_set(&search.a, 0); }
+
+static int key_at(int row, int col)
+{
+    for (int i = 0; i < nkeys; i++)
+        if (keys[i].row == row && col >= keys[i].col && col < keys[i].col + keys[i].span)
+            return i;
+    return -1;
+}
+
+static int key_move(int dx, int dy)
+{
+    const Key *k = &keys[search.key];
+    int row = k->row, col = k->col;
+    if (dx < 0) col = k->col - 1;
+    if (dx > 0) col = k->col + k->span;
+    if (dy) {
+        row += dy;
+        col = (int)(search.kx.target + 0.5f);
+    }
+    if (col < 0) {
+        if (search.res.n > 0) {
+            search.in_results = 1;
+            return 1;
+        }
+        return 0;
+    }
+    if (col >= KB_COLS || row < 0) return 0;
+    int i = key_at(row, col);
+    if (i < 0) return 0;
+    search.key = i;
+    key_place();
+    return 1;
+}
+
+static void search_type(char ch)
+{
+    size_t n = strlen(search.q);
+    if (ch == '\b') {
+        if (n) search.q[n - 1] = 0;
+    } else if (n + 1 < sizeof search.q) {
+        search.q[n] = ch;
+        search.q[n + 1] = 0;
+    }
+    search_run();
+}
+
+static void search_handle(Button b, Uint32 now)
+{
+    if (search.a.target == 0)
+        return;
+    int moved = 0;
+    if (b == BTN_SELECT) {
+        search_close();
+        return;
+    }
+    if (search.in_results) {
+        switch (b) {
+        case BTN_UP: moved = list_move(&search.list, -1, list_vis()); break;
+        case BTN_DOWN: moved = list_move(&search.list, 1, list_vis()); break;
+        case BTN_RIGHT: case BTN_B: search.in_results = 0; moved = 1; break;
+        case BTN_Y: toggle_favourite(now); break;
+        case BTN_X: sheet_open(now); break;
+        case BTN_A:
+            haptic_play(HAPTIC_CONFIRM, now);
+            if (launch_rom(&search.res.v[search.list.focus]) == 0) start_exit();
+            else show_toast("Could not start the game", now);
+            break;
+        default: break;
+        }
+    } else {
+        switch (b) {
+        case BTN_UP: moved = key_move(0, -1); break;
+        case BTN_DOWN: moved = key_move(0, 1); break;
+        case BTN_LEFT: moved = key_move(-1, 0); break;
+        case BTN_RIGHT: moved = key_move(1, 0); break;
+        case BTN_A: search_type(keys[search.key].ch); haptic_play(HAPTIC_TICK, now); break;
+        case BTN_X: search_type('\b'); haptic_play(HAPTIC_TICK, now); break;
+        case BTN_Y: search_type(' '); haptic_play(HAPTIC_TICK, now); break;
+        case BTN_B:
+            if (search.q[0]) { search_type('\b'); haptic_play(HAPTIC_TICK, now); }
+            else search_close();
+            break;
+        case BTN_START:
+            if (search.res.n) { search.in_results = 1; moved = 1; }
+            break;
+        default: break;
+        }
+    }
+    if (moved)
+        haptic_play(HAPTIC_TICK, now);
+}
+
 static void handle(Button b, Uint32 now)
 {
     if (exiting)
         return;
+    dirty = 1;
+    if (sheet.open) {
+        sheet_handle(b, now);
+        return;
+    }
+    if (search.open) {
+        search_handle(b, now);
+        return;
+    }
     int moved = 0;
     ItemList *items = NULL;
     List *l = cur_list(&items);
@@ -321,6 +644,9 @@ static void handle(Button b, Uint32 now)
         moved = l ? list_move(l, list_vis() - 1, list_vis()) : g ? grid_move(g, 1, 0) : 0;
         break;
     case BTN_A: activate(now); break;
+    case BTN_Y: toggle_favourite(now); break;
+    case BTN_X: sheet_open(now); break;
+    case BTN_SELECT: search_open(now); break;
     case BTN_B:
         if (tab == TAB_GAMES && depth > 0) {
             pop_folder();
@@ -406,13 +732,18 @@ static void draw_list(List *l, const ItemList *items, float w, int with_art)
         float y = CONTENT_Y + (i - l->scroll.x) * ROW_H;
         float near = clampf(1 - fabsf((float)i - l->fy.x), 0, 1);
         Col c = col_mix(C_SECOND, C_LABEL, near);
-        float text_w = w - 40;
+        float text_w = w - 40, right = x + w - 20;
+        if (!it->is_dir && is_fav(it->path)) {
+            draw_text(F_SMALL, "\xE2\x98\x85", right, y + (ROW_H - font_height(F_SMALL)) / 2.0f, CA(C_STAR), ALIGN_RIGHT, 0);
+            right -= 30;
+            text_w -= 30;
+        }
         if (it->is_dir) {
             draw_text(F_BODY, "\xE2\x80\xBA", x + w - 20, y + (ROW_H - font_height(F_BODY)) / 2.0f, CA(C_TER), ALIGN_RIGHT, 0);
             text_w -= 30;
         } else if (it->sublabel && !with_art) {
             int sw = text_width(F_SMALL, it->sublabel);
-            draw_text(F_SMALL, it->sublabel, x + w - 20, y + (ROW_H - font_height(F_SMALL)) / 2.0f, CA(C_TER), ALIGN_RIGHT, 0);
+            draw_text(F_SMALL, it->sublabel, right, y + (ROW_H - font_height(F_SMALL)) / 2.0f, CA(C_TER), ALIGN_RIGHT, 0);
             text_w -= sw + 24;
         }
         draw_text(F_BODY, it->label, x + 20, y + (ROW_H - font_height(F_BODY)) / 2.0f, CA(c), ALIGN_LEFT, (int)text_w);
@@ -468,9 +799,11 @@ static void draw_hint(float *x, const char *btn, const char *label)
     float lw = (float)text_width(F_SMALL, label);
     *x -= lw;
     draw_text(F_SMALL, label, *x, 676, C_SECOND, ALIGN_LEFT, 0);
-    *x -= 36;
-    fill_circle(*x + 14, 676 + font_height(F_SMALL) / 2.0f, 14, C_CARD_F);
-    draw_text(F_SMALL, btn, *x + 14, 676, C_LABEL, ALIGN_CENTER, 0);
+    float bw = (float)text_width(F_SMALL, btn) + 14;
+    if (bw < 28) bw = 28;
+    *x -= bw + 8;
+    fill_rrect(*x, 676 + font_height(F_SMALL) / 2.0f - 14, bw, 28, 14, C_CARD_F);
+    draw_text(F_SMALL, btn, *x + bw / 2, 676, C_LABEL, ALIGN_CENTER, 0);
     *x -= 28;
 }
 
@@ -525,16 +858,129 @@ static void draw_empty(const char *msg)
     draw_text(F_BODY, msg, W / 2.0f + gx, CONTENT_Y + CONTENT_H / 2.0f - 40, CA(C_SECOND), ALIGN_CENTER, 0);
 }
 
-static void render(Uint32 now)
+static void rom_hints(float *hx)
 {
-    SDL_SetRenderDrawColor(R, C_BG.r, C_BG.g, C_BG.b, 255);
-    SDL_RenderClear(R);
-    gfx_frame();
-    draw_tabs();
-    draw_status();
+    Item *it = focused_rom();
+    if (!it)
+        return;
+    const Emu *e = emu_for_rom(&emus, it->path);
+    if (e && e->ncores)
+        draw_hint(hx, "X", "Play with");
+    draw_hint(hx, "Y", is_fav(it->path) ? "Unfavorite" : "Favorite");
+}
 
-    ga = content_a.x;
-    gx = content_x.x;
+static void draw_sheet(void)
+{
+    float a = clampf(sheet.y.x, 0, 1);
+    SDL_SetRenderDrawBlendMode(R, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(R, 0, 0, 0, (Uint8)(a * 150));
+    SDL_RenderFillRect(R, NULL);
+    int vis = sheet.opts.n < 6 ? sheet.opts.n : 6;
+    float h = 150 + vis * ROW_H, w = 640;
+    float x = (W - w) / 2, y = H - (h + 24) * sheet.y.x;
+    fill_rrect(x, y, w, h + 48, 32, C_SHEET);
+    fill_rrect(x + w / 2 - 24, y + 10, 48, 5, 2.5f, C_CARD_F);
+    draw_text(F_BODY_BOLD, "Play with", x + 32, y + 32, C_LABEL, ALIGN_LEFT, 0);
+    draw_text(F_SMALL, sheet.item.label, x + 32, y + 72, C_SECOND, ALIGN_LEFT, (int)w - 64);
+    float ly = y + 118;
+    SDL_Rect clip = {(int)x, (int)ly, (int)w, vis * ROW_H};
+    SDL_RenderSetClipRect(R, &clip);
+    float hy = ly + (sheet.list.fy.x - sheet.list.scroll.x) * ROW_H;
+    fill_rrect(x + 16, hy + 4, w - 32, ROW_H - 8, 16, C_ROW_F);
+    for (int i = 0; i < sheet.opts.n; i++) {
+        float ry = ly + (i - sheet.list.scroll.x) * ROW_H;
+        float near = clampf(1 - fabsf((float)i - sheet.list.fy.x), 0, 1);
+        float ty = ry + (ROW_H - font_height(F_BODY)) / 2.0f;
+        draw_text(F_BODY, sheet.opts.v[i].label, x + 36, ty, col_mix(C_SECOND, C_LABEL, near), ALIGN_LEFT, (int)w - 120);
+        if (i == sheet.current)
+            draw_text(F_BODY_BOLD, "\xE2\x9C\x93", x + w - 36, ty, C_ACCENT, ALIGN_RIGHT, 0);
+    }
+    SDL_RenderSetClipRect(R, NULL);
+}
+
+#define KEY 52
+#define KEY_GAP 6
+#define KB_X (W - MARGIN - KB_COLS * (KEY + KEY_GAP) + KEY_GAP)
+
+static void draw_search(void)
+{
+    /* Query field */
+    float fx = MARGIN + gx, fw = ART_X - MARGIN - 40;
+    fill_rrect(fx, 88, fw, 52, 14, CA(C_CARD));
+    if (search.q[0]) {
+        draw_text(F_BODY, search.q, fx + 20, 114 - font_height(F_BODY) / 2.0f, CA(C_LABEL), ALIGN_LEFT, (int)fw - 60);
+    } else {
+        char ph[64];
+        snprintf(ph, sizeof ph, "Search %d games", search.index.n);
+        draw_text(F_BODY, ph, fx + 20, 114 - font_height(F_BODY) / 2.0f, CA(C_TER), ALIGN_LEFT, 0);
+    }
+    if (!search.in_results) {
+        /* Caret: blinks off for the second half of each second. */
+        float cx = fx + 20 + (search.q[0] ? text_width(F_BODY, search.q) + 2 : 0);
+        if (SDL_GetTicks() % 1000 < 500)
+            fill_rrect(cx, 100, 3, 28, 1.5f, CA(C_ACCENT));
+    }
+    if (search.q[0]) {
+        char n[32];
+        snprintf(n, sizeof n, "%d %s", search.res.n, search.res.n == 1 ? "result" : "results");
+        draw_text(F_SMALL, n, fx + fw - 20, 114 - font_height(F_SMALL) / 2.0f, CA(C_SECOND), ALIGN_RIGHT, 0);
+    }
+
+    /* Results */
+    if (search.res.n) {
+        float sga = ga;
+        if (!search.in_results)
+            ga *= 0.55f;
+        draw_list(&search.list, &search.res, fw, 0);
+        ga = sga;
+    } else if (search.q[0]) {
+        draw_text(F_BODY, "No matches", fx + fw / 2, CONTENT_Y + 140, CA(C_SECOND), ALIGN_CENTER, 0);
+    }
+
+    if (search.in_results && search.res.n) {
+        draw_art_panel(&search.res.v[search.list.focus]);
+        goto hints;
+    }
+
+    /* Keyboard */
+    float kx0 = KB_X + gx, ky0 = 88;
+    float hx = kx0 + search.kx.x * (KEY + KEY_GAP), hy = ky0 + search.ky.x * (KEY + KEY_GAP);
+    float hw = search.kw.x * (KEY + KEY_GAP) - KEY_GAP;
+    for (int i = 0; i < nkeys; i++) {
+        const Key *k = &keys[i];
+        float x = kx0 + k->col * (KEY + KEY_GAP), y = ky0 + k->row * (KEY + KEY_GAP);
+        float w = k->span * (KEY + KEY_GAP) - KEY_GAP;
+        fill_rrect(x, y, w, KEY, 12, CA(C_CARD));
+    }
+    if (!search.in_results)
+        fill_rrect(hx - 3, hy - 3, hw + 6, KEY + 6, 14, CA(C_PILL));
+    for (int i = 0; i < nkeys; i++) {
+        const Key *k = &keys[i];
+        float x = kx0 + k->col * (KEY + KEY_GAP), y = ky0 + k->row * (KEY + KEY_GAP);
+        float w = k->span * (KEY + KEY_GAP) - KEY_GAP;
+        /* Text under the moving highlight turns dark as it passes. */
+        float over = search.in_results ? 0 : clampf(1 - fabsf(x - hx) / (KEY + KEY_GAP), 0, 1) * clampf(1 - fabsf(y - hy) / (KEY + KEY_GAP), 0, 1);
+        draw_text(F_TAB, k->label, x + w / 2, y + (KEY - font_height(F_TAB)) / 2.0f, CA(col_mix(C_LABEL, C_PILL_TEXT, over)), ALIGN_CENTER, 0);
+    }
+
+hints:;
+    float bx = W - MARGIN;
+    if (search.in_results) {
+        draw_hint(&bx, "B", "Keyboard");
+        rom_hints(&bx);
+        draw_hint(&bx, "A", "Play");
+    } else {
+        draw_hint(&bx, "SELECT", "Close");
+        if (search.res.n)
+            draw_hint(&bx, "START", "Results");
+        draw_hint(&bx, "Y", "Space");
+        draw_hint(&bx, "X", "Delete");
+        draw_hint(&bx, "A", "Type");
+    }
+}
+
+static void render_main(void)
+{
     ItemList *items = NULL;
     List *l = cur_list(&items);
     const char *title = tab == TAB_GAMES && depth > 0 ? stack[depth - 1].title : TAB_NAMES[tab];
@@ -558,6 +1004,7 @@ static void render(Uint32 now)
         }
         if (tab == TAB_GAMES && depth > 0)
             draw_hint(&hx, "B", "Back");
+        rom_hints(&hx);
         if (items->n > 0)
             draw_hint(&hx, "A", tab == TAB_SETTINGS ? "Open" : items->v[l->focus].is_dir ? "Open" : "Play");
     } else {
@@ -569,6 +1016,33 @@ static void render(Uint32 now)
             draw_hint(&hx, "A", "Open");
         }
     }
+    if (tab != TAB_SETTINGS)
+        draw_hint(&hx, "SELECT", "Search");
+}
+
+static void render(Uint32 now)
+{
+    SDL_SetRenderDrawColor(R, C_BG.r, C_BG.g, C_BG.b, 255);
+    SDL_RenderClear(R);
+    gfx_frame();
+    draw_tabs();
+    draw_status();
+
+    float sa = search.open ? clampf(search.a.x, 0, 1) : 0;
+    if (sa < 1) {
+        ga = content_a.x * (1 - sa);
+        gx = content_x.x - 40 * sa;
+        render_main();
+    }
+    if (sa > 0) {
+        ga = sa;
+        gx = 40 * (1 - sa);
+        draw_search();
+    }
+    ga = 1;
+    gx = 0;
+    if (sheet.open)
+        draw_sheet();
     if (toast[0] && (Sint32)(toast_until - now) > 0)
         draw_text(F_SMALL, toast, MARGIN, 676, C_LABEL, ALIGN_LEFT, 600);
 
@@ -592,6 +1066,23 @@ static int step_all(float dt)
     STEP(&fade, 0.14f, 1.0f);
     STEP(&art_cur.a, SPRING_FADE);
     STEP(&art_prev.a, SPRING_FADE);
+    if (sheet.open) {
+        STEP(&sheet.y, SPRING_MOVE);
+        STEP(&sheet.list.fy, SPRING_MOVE);
+        STEP(&sheet.list.scroll, SPRING_MOVE);
+        if (sheet.y.target == 0 && !spring_moving(&sheet.y))
+            sheet.open = 0;
+    }
+    if (search.open) {
+        STEP(&search.a, SPRING_FADE);
+        STEP(&search.kx, SPRING_MOVE);
+        STEP(&search.ky, SPRING_MOVE);
+        STEP(&search.kw, SPRING_MOVE);
+        STEP(&search.list.fy, SPRING_MOVE);
+        STEP(&search.list.scroll, SPRING_MOVE);
+        if (search.a.target == 0 && !spring_moving(&search.a))
+            search.open = 0;
+    }
     List *lists[] = {&l_recents, &l_favs, &l_settings, depth > 0 ? &stack[depth - 1].list : NULL};
     for (size_t i = 0; i < sizeof lists / sizeof lists[0]; i++)
         if (lists[i]) {
@@ -695,6 +1186,7 @@ int main(int argc, char **argv)
     favourites_load(&emus, &favs);
     apps_load(&apps);
     settings_build();
+    keys_build();
     list_init(&l_recents, recents.n);
     list_init(&l_favs, favs.n);
     list_init(&l_settings, settings.n);
@@ -782,6 +1274,10 @@ int main(int argc, char **argv)
             int rep = input_next_repeat(now);
             if (rep >= 0 && rep < timeout) timeout = rep;
             if (hap >= 0 && hap < timeout) timeout = hap;
+            if (search.open && !search.in_results) {
+                int caret = 500 - (int)(SDL_GetTicks() % 500);  /* next caret blink */
+                if (caret < timeout) timeout = caret;
+            }
 #ifdef LAUNCHER_DEV
             if (script_path) timeout = 0;
 #endif
