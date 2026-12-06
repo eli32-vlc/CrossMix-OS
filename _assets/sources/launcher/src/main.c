@@ -928,7 +928,7 @@ static void handle(Button b, Uint32 now)
     case BTN_B:
         if (tab == TAB_GAMES && depth > 0) {
             pop_folder();
-           
+
         }
         break;
     default: break;
@@ -1567,11 +1567,14 @@ static int step_all(float dt)
         if (sheet.y.target == 0 && !spring_moving(&sheet.y))
             sheet.open = 0;
     }
-    if (search.open) {
-        STEP(&search.a, SPRING_FADE);
+    if (search.open || pw.open) {
+        /* The password sheet shares the search keyboard. */
         STEP(&search.kx, SPRING_MOVE);
         STEP(&search.ky, SPRING_MOVE);
         STEP(&search.kw, SPRING_MOVE);
+    }
+    if (search.open) {
+        STEP(&search.a, SPRING_FADE);
         STEP(&search.list.fy, SPRING_MOVE);
         STEP(&search.list.scroll, SPRING_MOVE);
         if (search.a.target == 0 && !spring_moving(&search.a))
