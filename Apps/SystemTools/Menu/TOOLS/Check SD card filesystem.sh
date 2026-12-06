@@ -1,5 +1,5 @@
 #!/bin/sh
-if ! pgrep "TermSP" >/dev/null; then
+if ! pgrep "Terminal" >/dev/null; then
     /mnt/SDCARD/Apps/Terminal/launch_TermSP.sh -s 24 -e "$0"
     exit
 fi

@@ -3,12 +3,12 @@
 # Fix slowdown caused by moded inputd
 touch /var/trimui_inputd/sticks_disabled
 
+progdir=$(dirname "$0")
 if [ "$#" -gt 0 ]; then
- /mnt/SDCARD/Apps/Terminal/SimpleTerminal "$@"
+  "$progdir/Terminal" "$@"
 else
-  progdir=$(dirname "$0")
-  cd $progdir
-  ./SimpleTerminal
+  cd "$progdir"
+  ./Terminal
 fi
 
-rm /var/trimui_inputd/sticks_disabled
+rm -f /var/trimui_inputd/sticks_disabled
