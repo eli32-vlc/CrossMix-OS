@@ -450,6 +450,24 @@ static void lines_load(const char *file, const EmuList *emus, ItemList *out)
 void recents_load(const EmuList *emus, ItemList *out) { lines_load("Roms/recentlist.json", emus, out); }
 void favourites_load(const EmuList *emus, ItemList *out) { lines_load("Roms/favourite2.json", emus, out); }
 
+/* Apps such as Scraper and Boot Logo only hand over to a list in the stock
+ * menu (GoTo_*_List.json), which the launcher replaces. System Tools has a
+ * native browser instead. */
+static int opens_stock_list(const char *dir)
+{
+    DIR *d = opendir(dir);
+    if (!d)
+        return 0;
+    struct dirent *de;
+    int r = 0;
+    while (!r && (de = readdir(d))) {
+        size_t n = strlen(de->d_name);
+        r = !strncmp(de->d_name, "GoTo_", 5) && n > 10 && !strcmp(de->d_name + n - 10, "_List.json");
+    }
+    closedir(d);
+    return r;
+}
+
 void apps_load(ItemList *out)
 {
     memset(out, 0, sizeof *out);
@@ -470,7 +488,7 @@ void apps_load(ItemList *out)
         free(cfg);
         const char *launch = j ? jstr(j, "launch") : NULL;
         const char *label = j ? jstr(j, "label") : NULL;
-        if (!launch || !label) {
+        if (!launch || !label || (strcmp(de->d_name, "SystemTools") && opens_stock_list(dir))) {
             cJSON_Delete(j);
             free(dir);
             continue;
@@ -717,47 +735,7 @@ static int launch_with(const Item *it, const Item *recent)
     return r;
 }
 
-#define APP_HANDOFF "/tmp/crossmix_launcher_app"
-#define STOCK_STATE "/tmp/state.json"
-
-int launch_app(const Item *it)
-{
-    int r = write_cmd(it->path, it->launch, NULL);
-    if (r != 0)
-        return r;
-    int fd = open(APP_HANDOFF, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd < 0)
-        fprintf(stderr, "launcher: cannot write %s: %s\n", APP_HANDOFF, strerror(errno));
-    else
-        close(fd);
-    return 0;
-}
-
-/* Apps such as System Tools, Scraper and Boot Logo hand navigation to the
- * stock menu by writing /tmp/state.json. When the app just launched did so,
- * the stock MainUI must run this time to open that list. */
-int stock_menu_requested(void)
-{
-    struct stat mark, state;
-    if (stat(APP_HANDOFF, &mark) != 0)
-        return 0;
-    if (unlink(APP_HANDOFF) != 0)
-        fprintf(stderr, "launcher: cannot remove %s: %s\n", APP_HANDOFF, strerror(errno));
-    if (stat(STOCK_STATE, &state) != 0 || state.st_mtime < mark.st_mtime)
-        return 0;
-    /* A handoff names the list to open; apps such as EmuCleaner only reset
-     * the saved page positions. */
-    cJSON *j = read_json(STOCK_STATE);
-    const cJSON *list = j ? cJSON_GetObjectItemCaseSensitive(j, "list") : NULL;
-    const cJSON *e;
-    int open_list = 0;
-    cJSON_ArrayForEach(e, list) {
-        if (jstr(e, "emulaunch"))
-            open_list = 1;
-    }
-    cJSON_Delete(j);
-    return open_list;
-}
+int launch_app(const Item *it) { return write_cmd(it->path, it->launch, NULL); }
 
 /* ---------- System Tools ---------- */
 

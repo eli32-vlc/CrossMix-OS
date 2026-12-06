@@ -487,9 +487,7 @@ static void activate(Uint32 now)
         } else if (tab == TAB_SETTINGS && it->path[0] == '@') {
             page_open(it->path[1] == 'w' ? PAGE_WIFI : it->path[1] == 'b' ? PAGE_BT : PAGE_DISPLAY, now);
         } else if (tab == TAB_SETTINGS) {
-            /* No launch command: exit with nothing to run and preload.sh
-             * falls through to the stock MainUI. */
-            if (!it->launch || launch_app(it) == 0) start_exit();
+            if (it->launch && launch_app(it) == 0) start_exit();
             else show_toast("Could not open this", now);
         } else if (it->is_dir) {
             push_folder(stack[depth - 1].emu, it->path, it->label);
@@ -1803,9 +1801,6 @@ static void settings_build(void)
         settings_add("System Tools", "@tools", ICON_WRENCH);
     free(menu);
     settings_add("Refresh games", "@refresh", ICON_ROTATE_CCW);
-    /* Everything not covered natively (sound, hotspot, language, keys...)
-     * stays in the stock menu: no launch command makes preload.sh run it. */
-    settings_add("TrimUI settings", "", ICON_SLIDERS);
     settings_refresh();
 }
 
@@ -1832,7 +1827,7 @@ int main(int argc, char **argv)
 #else
     (void)argc;
     (void)argv;
-    if (!launcher_enabled() || resume_pending() || stock_menu_requested())
+    if (!launcher_enabled() || resume_pending())
         return 0;
 #endif
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
