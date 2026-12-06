@@ -97,16 +97,22 @@ static char *truncate_to(int font, const char *s, int max_w)
     size_t lo = 0, hi = n;
     while (lo < hi) {
         size_t mid = (lo + hi + 1) / 2;
-        while (mid > 0 && (s[mid] & 0xC0) == 0x80)
+        while (mid > lo && (s[mid] & 0xC0) == 0x80)
             mid--;
+        if (mid == lo) {
+            mid = lo + 1;
+            while (mid < hi && (s[mid] & 0xC0) == 0x80)
+                mid++;
+        }
         memcpy(buf, s, mid);
         strcpy(buf + mid, "\xE2\x80\xA6");
-        if (text_width(font, buf) <= max_w)
+        if (text_width(font, buf) <= max_w) {
             lo = mid;
-        else
-            hi = mid == hi ? mid - 1 : mid;
-        if (hi <= lo)
-            break;
+        } else {
+            hi = mid - 1;
+            while (hi > lo && (s[hi] & 0xC0) == 0x80)
+                hi--;
+        }
     }
     while (lo > 0 && s[lo - 1] == ' ')
         lo--;
