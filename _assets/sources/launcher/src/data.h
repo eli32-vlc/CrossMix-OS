@@ -22,6 +22,7 @@ typedef struct {
     char *launch;  /* absolute launch script */
     char *img;     /* absolute image path (may not exist) */
     int is_dir;
+    int icon;      /* IconId + 1 for settings rows, 0 = none */
 } Item;
 
 typedef struct {

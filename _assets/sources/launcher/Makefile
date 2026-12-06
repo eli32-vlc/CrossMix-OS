@@ -11,7 +11,7 @@ TOOLCHAIN ?= $(SDK)/aarch64-linux-gnu-7.5.0-linaro/aarch64-linux-gnu-7.5.0-linar
 SYSROOT_USR ?= $(SDK)/SDK_usr_tg5040_a133p/usr
 CROSS ?= $(TOOLCHAIN)/bin/aarch64-linux-gnu-
 
-SRC := src/main.c src/data.c src/gfx.c src/input.c src/haptic.c src/cJSON.c
+SRC := src/main.c src/data.c src/gfx.c src/input.c src/icons.c src/sysset.c src/cJSON.c
 HDR := $(wildcard src/*.h)
 CFLAGS_COMMON := -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter
 OUT ?= ../../../trimui/app/MainUI

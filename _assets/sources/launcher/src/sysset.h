@@ -1,0 +1,66 @@
+#ifndef SYSSET_H
+#define SYSSET_H
+#include <poll.h>
+#include <stddef.h>
+
+/* Native Wi-Fi, Bluetooth and display settings, driven through the same
+ * backends the stock MainUI uses:
+ *  - hardwareservice: /tmp/system/{wifi,bluetooth}_turn_{on,off} and
+ *    /tmp/system/set_brightness; it applies them and saves system.json.
+ *  - wpa_supplicant control socket /etc/wifi/sockets/wlan0 (what MainUI drives
+ *    through wpa_cli), with ATTACH for events.
+ *  - trimui_btmanager FIFOs /tmp/bluetooth_request and /tmp/bluetooth_result.
+ *  - /sys/devices/virtual/disp/disp/attr/enhance_* plus the colour* keys of
+ *    /mnt/UDISK/system.json, as MainUI's display page writes them.
+ * Nothing here polls: every state change arrives on a file descriptor. */
+
+typedef struct {
+    char ssid[64];
+    int signal;     /* dBm */
+    int secure, saved, id, current;
+} WifiNet;
+
+typedef struct {
+    char addr[18], name[64], icon[32];
+    unsigned cls;
+    int paired, connected, audio;
+} BtDev;
+
+enum { DISP_BRIGHTNESS, DISP_COLOR_BRIGHTNESS, DISP_CONTRAST, DISP_SATURATION, DISP_COUNT };
+
+typedef struct {
+    int wifi_on, wifi_ready, wifi_scanning, wifi_connecting;
+    char wifi_state[24], wifi_ssid[64], wifi_ip[20];
+    WifiNet nets[64];
+    int nnets;
+
+    int bt_on, bt_ready, bt_scanning;
+    char bt_busy[18];   /* address being connected or removed */
+    BtDev devs[48];
+    int ndevs;
+
+    int disp[DISP_COUNT];
+} SysState;
+
+extern SysState sys;
+extern const int DISP_MIN[DISP_COUNT], DISP_MAX[DISP_COUNT];
+
+void sys_init(void);
+void sys_quit(void);
+/* Descriptors to wait on; then call sys_dispatch with the poll results. */
+int sys_pollfds(struct pollfd *pf, int max);
+/* Handles readable descriptors. Returns 1 when sys changed. When something
+ * failed, writes a message for the user into msg (empty otherwise). */
+int sys_dispatch(const struct pollfd *pf, int n, char *msg, size_t msglen);
+
+/* Actions return 0, or -1 with a message for the user in msg. */
+int wifi_set_enabled(int on, char *msg, size_t n);
+int wifi_scan(char *msg, size_t n);
+int wifi_join(const WifiNet *net, const char *psk, char *msg, size_t n);
+int wifi_forget(const WifiNet *net, char *msg, size_t n);
+int bt_set_enabled(int on, char *msg, size_t n);
+int bt_scan(int on, char *msg, size_t n);
+int bt_connect(const BtDev *d, char *msg, size_t n);
+int bt_forget(const BtDev *d, char *msg, size_t n);
+int disp_set(int which, int value, char *msg, size_t n);
+#endif
