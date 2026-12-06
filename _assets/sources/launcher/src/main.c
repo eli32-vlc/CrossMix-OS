@@ -318,12 +318,26 @@ static float tabs_total(void)
     return total;
 }
 
+/* Left edge of the first tab. The tab bar is centred unless that would put
+ * the R hint under the widest status cluster (clock, Wi-Fi, Bluetooth and
+ * battery all showing); it then sits just left of that space, so it never
+ * moves when an icon appears. */
+static float tabs_x(void)
+{
+    float total = tabs_total();
+    float status = text_width(F_SMALL, "100%") + 6 + ICON_SM + 16 + ICON_SM + 12 + ICON_SM + 16
+                 + text_width(F_SMALL, "12:59 PM");
+    float right = W - MARGIN - status - 16 - 36 - 12 - 6;
+    float x = (W - total) / 2;
+    return x + total > right ? right - total : x;
+}
+
 static void place_pill(void)
 {
     float widths[TAB_COUNT];
     for (int i = 0; i < TAB_COUNT; i++)
         widths[i] = tab_w(i);
-    float x = (W - tabs_total()) / 2;
+    float x = tabs_x();
     for (int i = 0; i < tab; i++)
         x += widths[i] + TAB_GAP;
     spring_set(&pill_x, x);
@@ -1941,7 +1955,7 @@ static void draw_status(void)
 static void draw_tabs(void)
 {
     float total = tabs_total();
-    float x = (W - total) / 2;
+    float x = tabs_x(), x0 = x;
     fill_rrect(x - 6, 22, total + 12, 52, 26, C_TRACK);
     fill_rrect(pill_x.x, 28, pill_w.x, 40, 20, C_PILL);
     for (int i = 0; i < TAB_COUNT; i++) {
@@ -1955,7 +1969,7 @@ static void draw_tabs(void)
         x += w + TAB_GAP;
     }
     /* Shoulder hints sit on either side of the tab bar, like the buttons. */
-    float lx = (W - total) / 2 - 6 - 12 - 36, rx = (W + total) / 2 + 6 + 12;
+    float lx = x0 - 6 - 12 - 36, rx = x0 + total + 6 + 12;
     fill_rrect(lx, 30, 36, 36, 10, C_TRACK);
     draw_text(F_TAB, "L", lx + 18, 48 - font_height(F_TAB) / 2.0f, C_SECOND, ALIGN_CENTER, 0);
     fill_rrect(rx, 30, 36, 36, 10, C_TRACK);
