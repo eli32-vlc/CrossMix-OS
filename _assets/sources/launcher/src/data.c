@@ -162,6 +162,8 @@ int launcher_enabled(void)
 
 static int ext_ok(const char *exts, const char *name)
 {
+    if (!strcmp(exts, "||"))
+        return 1; /* no extlist: MainUI lists every file */
     const char *dot = strrchr(name, '.');
     if (!dot || dot == name)
         return 0;
