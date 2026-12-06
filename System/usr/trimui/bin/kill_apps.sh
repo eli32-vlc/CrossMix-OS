@@ -144,6 +144,10 @@ if [ -n "$Current_Theme" ] && [ -f "$Current_Theme/skin/shutdown.png" ]; then
     Shutdown_Screen="$Current_Theme/skin/shutdown.png"
     Shutdown_Text=" "
     log_message "Using theme shutdown screen"
+    elif [ -f "$TRIMUI_DIR/res/crossmix-os/shutdown.png" ]; then
+    Shutdown_Screen="$TRIMUI_DIR/res/crossmix-os/shutdown.png"
+    Shutdown_Text=" "
+    log_message "Using default shutdown screen"
     elif [ -n "$Current_Theme" ] && [ -f "$Current_Theme/skin/bg.png" ]; then
     Shutdown_Screen="$Current_Theme/skin/bg.png"
     log_message "Using theme background"

@@ -4,18 +4,8 @@ if [[ $EUID -ne 0 ]]; then
    exit 1
 fi
 
-Current_Theme=$(/usr/trimui/bin/systemval theme)
-Shutdown_Screen="$Current_Theme/skin/shutdown.png"
-if [ ! -f "$Shutdown_Screen" ]; then
-   if [ -f "$Current_Theme/skin/bg.png" ]; then
-      Shutdown_Screen="$Current_Theme/skin/bg.png"
-   else
-      Shutdown_Screen="/mnt/SDCARD/trimui/res/crossmix-os/bg-info.png"
-   fi
-   Shutdown_Text="Rebooting..."
-else
-   Shutdown_Text=" "
-fi
+Shutdown_Screen="/mnt/SDCARD/trimui/res/crossmix-os/reboot.png"
+Shutdown_Text=" "
 
 /mnt/SDCARD/System/usr/trimui/scripts/infoscreen.sh -i "$Shutdown_Screen" -m "$Shutdown_Text" -fs 100
 

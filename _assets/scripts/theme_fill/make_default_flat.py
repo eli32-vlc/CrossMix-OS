@@ -62,6 +62,13 @@ def screen():
     return Image.new("RGBA", (W, H), BG)
 
 
+def status(name, text):
+    im = screen()
+    im.alpha_composite(glyph(name, 72), ((W - 72) // 2, (H - 72) // 2 - 32))
+    ImageDraw.Draw(im).text((W / 2, H / 2 + 40), text, font=font("Inter-SemiBold.ttf", 26), fill=SECOND, anchor="mt")
+    return im
+
+
 def save(im, path, mode="RGB"):
     im.convert(mode).save(path, optimize=True)
 
@@ -77,12 +84,11 @@ def main():
 
     save(screen(), os.path.join(SKIN, "bg.png"))
 
-    sd = screen()
-    p = glyph("power", 72)
-    sd.alpha_composite(p, ((W - 72) // 2, (H - 72) // 2 - 32))
-    d = ImageDraw.Draw(sd)
-    d.text((W / 2, H / 2 + 40), "Shutting down", font=font("Inter-SemiBold.ttf", 26), fill=SECOND, anchor="mt")
+    sd = status("power", "Shutting down")
     save(sd, os.path.join(SKIN, "shutdown.png"))
+    # Shared by every theme that ships no shutdown screen of its own.
+    save(sd, os.path.join(SCREENS, "shutdown.png"))
+    save(status("rotate-ccw", "Restarting"), os.path.join(SCREENS, "reboot.png"))
 
     # MainUI's loading animation: four frames, glyph in the bottom 50x50 square.
     spin = glyph("loader-circle", 40)
