@@ -20,11 +20,14 @@ fi
 #######################################
 
 rebuildmenu=false
+# -lists: only build the generated lists (themes, icons...) for the CrossMix
+# launcher, without opening the stock menu.
+listsonly=false
 for arg in "$@"; do
-  if [ "$arg" = "-rebuildmenu" ]; then
-    rebuildmenu=true
-    break
-  fi
+  case "$arg" in
+  -rebuildmenu) rebuildmenu=true ;;
+  -lists) listsonly=true ;;
+  esac
 done
 
 if [ "$rebuildmenu" = true ]; then
@@ -52,7 +55,7 @@ fi
 
 /mnt/SDCARD/System/usr/trimui/scripts/infoscreen.sh -m "$LaunchMessage"
 
-cp /mnt/SDCARD/Apps/SystemTools/GoTo_SystemTools_List.json /tmp/state.json
+[ "$listsonly" = true ] || cp /mnt/SDCARD/Apps/SystemTools/GoTo_SystemTools_List.json /tmp/state.json
 
 # We re-create the database only if it doesn't exist...
 if [ -f "$database_file" ]; then

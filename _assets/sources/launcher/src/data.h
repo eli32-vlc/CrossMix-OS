@@ -68,4 +68,12 @@ int resume_pending(void);
 /* An app launched from here asked the stock menu to open one of its lists. */
 int stock_menu_requested(void);
 
+/* System Tools menu (Apps/SystemTools/Menu) shown natively. */
+char *tools_root(void);
+void tools_load(const char *folder, ItemList *out);
+int launch_tool(const char *script, const char *arg);
+
+/* Drops the stock menu's per-system game list caches. */
+void roms_cache_clear(void);
+
 #endif

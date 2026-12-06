@@ -758,3 +758,162 @@ int stock_menu_requested(void)
     cJSON_Delete(j);
     return open_list;
 }
+
+/* ---------- System Tools ---------- */
+
+char *tools_root(void) { return join(sd_root(), "Apps/SystemTools/Menu"); }
+
+static int theme_has(const char *theme, const char *file)
+{
+    if (!theme)
+        return 0;
+    char *p = join(theme, file);
+    int r = access(p, F_OK) == 0;
+    free(p);
+    return r;
+}
+
+static int cfg_on(const cJSON *cfg, const char *key)
+{
+    const cJSON *v = cfg ? cJSON_GetObjectItemCaseSensitive(cfg, key) : NULL;
+    if (cJSON_IsNumber(v))
+        return v->valueint == 1;
+    return cJSON_IsString(v) && !strcmp(v->valuestring, "1");
+}
+
+/* Folder names follow Apps/SystemTools/launch.sh: "PARENT##NAME", where
+ * " (state)" shows enabled/disabled and " (value)" the current setting. */
+static char *tool_label(const char *name, const cJSON *cfg, const char *theme)
+{
+    const char *h = strstr(name, "##");
+    const char *disp = h ? h + 2 : name;
+    size_t n = strlen(disp);
+    int state;
+    if (n > 8 && !strcmp(disp + n - 8, " (state)"))
+        state = 1;
+    else if (n > 8 && !strcmp(disp + n - 8, " (value)"))
+        state = 0;
+    else
+        return strdup(disp);
+    char *key = strndup(disp, n - 8);
+    char *out;
+    if (state) {
+        int on;
+        if (!strcmp(key, "CLICK"))
+            on = theme_has(theme, "sound/click.wav");
+        else if (!strcmp(key, "MUSIC"))
+            on = theme_has(theme, "sound/bgm.mp3");
+        else if (!strcmp(key, "TOP LEFT LOGO"))
+            on = !theme_has(theme, "skin/nav-logo-off.png");
+        else
+            on = cfg_on(cfg, key);
+        out = strfmt("%s (%s)", key, on ? "enabled" : "disabled");
+    } else if (!strcmp(key, "THEMES")) {
+        char *t = theme ? strdup(theme) : strdup("not set");
+        size_t tl = strlen(t);
+        while (tl > 1 && t[tl - 1] == '/')
+            t[--tl] = 0;
+        const char *b = strrchr(t, '/');
+        out = strfmt("%s (%s)", key, b ? b + 1 : t);
+        free(t);
+    } else {
+        const char *ck = !strcmp(key, "OSD BUTTON ACTION") ? "NightMode_OSD"
+                         : !strcmp(key, "SHORTCUT ACTION") ? "NightMode" : key;
+        const cJSON *v = cfg ? cJSON_GetObjectItemCaseSensitive(cfg, ck) : NULL;
+        if (cJSON_IsNumber(v))
+            out = strfmt("%s (%d)", key, v->valueint);
+        else if (cJSON_IsString(v) && *v->valuestring)
+            out = strfmt("%s (%s)", key, v->valuestring);
+        else
+            out = strfmt("%s (Default)", key);
+    }
+    free(key);
+    return out;
+}
+
+void tools_load(const char *folder, ItemList *out)
+{
+    memset(out, 0, sizeof *out);
+    char *menu = tools_root();
+    int root = !strcmp(folder, menu);
+    const char *base = strrchr(folder, '/');
+    base = base ? base + 1 : folder;
+    const char *bh = strstr(base, "##");
+    const char *disp = bh ? bh + 2 : base;
+    size_t dl = strlen(disp);
+
+    char *cp = join(sd_root(), "System/etc/crossmix.json");
+    cJSON *cfg = read_json(cp);
+    free(cp);
+    cJSON *sys = read_json("/mnt/UDISK/system.json");
+    const char *theme = sys ? jstr(sys, "theme") : NULL;
+
+    DIR *d = opendir(menu);
+    struct dirent *de;
+    while (d && (de = readdir(d))) {
+        if (de->d_name[0] == '.' || !strncmp(de->d_name, "Imgs", 4))
+            continue;
+        const char *h = strstr(de->d_name, "##");
+        int child = root ? h == NULL
+                         : h && (size_t)(h - de->d_name) == dl && !strncmp(de->d_name, disp, dl);
+        if (!child)
+            continue;
+        char *p = join(menu, de->d_name);
+        if (!is_dir(p)) {
+            free(p);
+            continue;
+        }
+        Item *it = items_push(out);
+        it->is_dir = 1;
+        it->path = p;
+        it->label = tool_label(de->d_name, cfg, theme);
+    }
+    if (d)
+        closedir(d);
+
+    d = opendir(folder);
+    while (d && (de = readdir(d))) {
+        size_t n = strlen(de->d_name);
+        if (de->d_name[0] == '.' || n < 4 || strcmp(de->d_name + n - 3, ".sh"))
+            continue;
+        Item *it = items_push(out);
+        it->path = join(folder, de->d_name);
+        it->launch = strdup(it->path);
+        it->label = strip_ext(de->d_name);
+    }
+    if (d)
+        closedir(d);
+    cJSON_Delete(sys);
+    cJSON_Delete(cfg);
+    free(menu);
+    qsort(out->v, (size_t)out->n, sizeof(Item), item_cmp);
+}
+
+int launch_tool(const char *script, const char *arg)
+{
+    char *dir = strdup(script);
+    char *s = strrchr(dir, '/');
+    if (s)
+        *s = 0;
+    int r = write_cmd(dir, script, arg);
+    free(dir);
+    return r;
+}
+
+void roms_cache_clear(void)
+{
+    char *roms = join(sd_root(), "Roms");
+    DIR *d = opendir(roms);
+    struct dirent *de;
+    while (d && (de = readdir(d))) {
+        if (de->d_name[0] == '.')
+            continue;
+        char *p = strfmt("%s/%s/%s_cache7.db", roms, de->d_name, de->d_name);
+        if (unlink(p) != 0 && errno != ENOENT)
+            fprintf(stderr, "launcher: cannot remove %s: %s\n", p, strerror(errno));
+        free(p);
+    }
+    if (d)
+        closedir(d);
+    free(roms);
+}

@@ -87,6 +87,8 @@ static List l_recents, l_favs, l_settings;
 static Grid g_games, g_apps;
 static Level stack[MAX_DEPTH];
 static int depth;
+static Level tools[MAX_DEPTH];  /* System Tools folders on the Settings tab */
+static int tdepth;
 static int tab = TAB_GAMES;
 static Spring pill_x, pill_w, content_a, content_x, fade;
 static Art art_cur, art_prev;
@@ -236,7 +238,13 @@ static List *cur_list(ItemList **items)
     switch (tab) {
     case TAB_RECENTS: *items = &recents; return &l_recents;
     case TAB_FAVS: *items = &favs; return &l_favs;
-    case TAB_SETTINGS: *items = &settings; return &l_settings;
+    case TAB_SETTINGS:
+        if (tdepth > 0) {
+            *items = &tools[tdepth - 1].items;
+            return &tools[tdepth - 1].list;
+        }
+        *items = &settings;
+        return &l_settings;
     case TAB_GAMES:
         if (depth > 0) {
             *items = &stack[depth - 1].items;
@@ -325,13 +333,152 @@ static void start_exit(void)
     spring_set(&fade, 0);
 }
 
+/* ---------- System Tools ---------- */
+
+/* Folders open when a System Tools script ran, reopened on the next start. */
+#define TOOLS_STATE "/tmp/crossmix_launcher_tools"
+
+static void tools_push(const char *folder, const char *title, int focus)
+{
+    if (tdepth >= MAX_DEPTH)
+        return;
+    Level *lv = &tools[tdepth++];
+    memset(lv, 0, sizeof *lv);
+    lv->folder = strdup(folder);
+    lv->title = strdup(title);
+    tools_load(folder, &lv->items);
+    list_init(&lv->list, lv->items.n);
+    if (focus > 0 && focus < lv->items.n) {
+        lv->list.focus = focus;
+        list_follow(&lv->list, list_vis());
+        spring_snap(&lv->list.fy, (float)focus);
+    }
+    content_enter(1);
+}
+
+static void tools_pop(void)
+{
+    if (tdepth == 0)
+        return;
+    Level *lv = &tools[--tdepth];
+    items_free(&lv->items);
+    free(lv->folder);
+    free(lv->title);
+    content_enter(-1);
+}
+
+static int tools_save(int extra_root)
+{
+    FILE *f = fopen(TOOLS_STATE, "w");
+    if (!f) {
+        fprintf(stderr, "launcher: cannot write %s: %s\n", TOOLS_STATE, strerror(errno));
+        return -1;
+    }
+    if (extra_root) {
+        char *root = tools_root();
+        fprintf(f, "0\t%s\tSystem Tools\n", root);
+        free(root);
+    }
+    for (int i = 0; i < tdepth; i++)
+        fprintf(f, "%d\t%s\t%s\n", tools[i].list.focus, tools[i].folder, tools[i].title);
+    return fclose(f) == 0 ? 0 : -1;
+}
+
+static void tools_restore(void)
+{
+    FILE *f = fopen(TOOLS_STATE, "r");
+    if (!f)
+        return;
+    char line[2048];
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\n")] = 0;
+        char *folder = strchr(line, '\t');
+        char *title = folder ? strchr(folder + 1, '\t') : NULL;
+        if (!title)
+            continue;
+        *folder++ = 0;
+        *title++ = 0;
+        tools_push(folder, title, atoi(line));
+    }
+    fclose(f);
+    unlink(TOOLS_STATE);
+    if (tdepth > 0)
+        tab = TAB_SETTINGS;
+}
+
+static void open_tools(Uint32 now)
+{
+    char *root = tools_root();
+    char *db = strfmt("%s/Menu_cache7.db", root);
+    if (access(db, F_OK) == 0) {
+        tools_push(root, "System Tools", 0);
+    } else {
+        /* First open: launch.sh builds the theme, icon and background lists. */
+        char *dir = strdup(root);
+        *strrchr(dir, '/') = 0;
+        char *script = strfmt("%s/launch.sh", dir);
+        if (tools_save(1) == 0 && launch_tool(script, "-lists") == 0)
+            start_exit();
+        else
+            show_toast("Could not open System Tools", now);
+        free(script);
+        free(dir);
+    }
+    free(db);
+    free(root);
+}
+
+static void run_tool(const Item *it, Uint32 now)
+{
+    if (tools_save(0) == 0 && launch_tool(it->path, NULL) == 0) {
+        start_exit();
+        return;
+    }
+    unlink(TOOLS_STATE);
+    show_toast("Could not run this", now);
+}
+
+static void refresh_games(Uint32 now)
+{
+    roms_cache_clear();
+    while (depth > 0)
+        pop_folder();
+    emus_free(&emus);
+    items_free(&recents);
+    items_free(&favs);
+    emus_load(&emus);
+    recents_load(&emus, &recents);
+    favourites_load(&emus, &favs);
+    grid_init(&g_games, emus.n);
+    list_init(&l_recents, recents.n);
+    list_init(&l_favs, favs.n);
+    char msg[64];
+    snprintf(msg, sizeof msg, "Found %d %s", emus.n, emus.n == 1 ? "system" : "systems");
+    show_toast(msg, now);
+}
+
+static int is_system_tools(const Item *app)
+{
+    size_t n = strlen(app->path);
+    return n >= 18 && !strcmp(app->path + n - 18, "/Apps/SystemTools");
+}
+
 static void activate(Uint32 now)
 {
     ItemList *items = NULL;
     List *l = cur_list(&items);
     if (l && items->n > 0) {
         Item *it = &items->v[l->focus];
-        if (tab == TAB_SETTINGS && it->path[0] == '@') {
+        if (tab == TAB_SETTINGS && tdepth > 0) {
+            if (it->is_dir)
+                tools_push(it->path, it->label, 0);
+            else
+                run_tool(it, now);
+        } else if (tab == TAB_SETTINGS && !strcmp(it->path, "@tools")) {
+            open_tools(now);
+        } else if (tab == TAB_SETTINGS && !strcmp(it->path, "@refresh")) {
+            refresh_games(now);
+        } else if (tab == TAB_SETTINGS && it->path[0] == '@') {
             page_open(it->path[1] == 'w' ? PAGE_WIFI : it->path[1] == 'b' ? PAGE_BT : PAGE_DISPLAY, now);
         } else if (tab == TAB_SETTINGS) {
             /* No launch command: exit with nothing to run and preload.sh
@@ -353,6 +500,9 @@ static void activate(Uint32 now)
     if (tab == TAB_GAMES) {
         const Emu *e = &emus.v[g->focus];
         push_folder(e, e->rompath, e->label);
+    } else if (is_system_tools(&apps.v[g->focus])) {
+        set_tab(TAB_SETTINGS);
+        open_tools(now);
     } else if (launch_app(&apps.v[g->focus]) == 0) {
         start_exit();
     } else {
@@ -926,10 +1076,10 @@ static void handle(Button b, Uint32 now)
     case PAD_X: sheet_open(now); break;
     case PAD_SELECT: search_open(now); break;
     case PAD_B:
-        if (tab == TAB_GAMES && depth > 0) {
+        if (tab == TAB_GAMES && depth > 0)
             pop_folder();
-
-        }
+        else if (tab == TAB_SETTINGS && tdepth > 0)
+            tools_pop();
         break;
     default: break;
     }
@@ -1471,10 +1621,12 @@ static void render_main(void)
     }
     ItemList *items = NULL;
     List *l = cur_list(&items);
-    const char *title = tab == TAB_GAMES && depth > 0 ? stack[depth - 1].title : TAB_NAMES[tab];
+    int in_tools = tab == TAB_SETTINGS && tdepth > 0;
+    const char *title = tab == TAB_GAMES && depth > 0 ? stack[depth - 1].title
+                        : in_tools ? tools[tdepth - 1].title : TAB_NAMES[tab];
     draw_text(F_TITLE, title, MARGIN + gx, 96, CA(C_LABEL), ALIGN_LEFT, 900);
     char sub[48] = "";
-    if (tab == TAB_GAMES && depth > 0)
+    if ((tab == TAB_GAMES && depth > 0) || in_tools)
         snprintf(sub, sizeof sub, "%d %s", items->n, items->n == 1 ? "item" : "items");
     else if (tab == TAB_GAMES)
         snprintf(sub, sizeof sub, "%d %s", emus.n, emus.n == 1 ? "system" : "systems");
@@ -1490,11 +1642,12 @@ static void render_main(void)
             if (art)
                 draw_art_panel(&items->v[l->focus]);
         }
-        if (tab == TAB_GAMES && depth > 0)
+        if ((tab == TAB_GAMES && depth > 0) || in_tools)
             draw_hint(&hx, "B", "Back");
         rom_hints(&hx);
         if (items->n > 0)
-            draw_hint(&hx, "A", tab == TAB_SETTINGS ? "Open" : items->v[l->focus].is_dir ? "Open" : "Play");
+            draw_hint(&hx, "A", items->v[l->focus].is_dir || (tab == TAB_SETTINGS && !in_tools) ? "Open"
+                                : in_tools ? "Run" : "Play");
     } else {
         Grid *g = cur_grid();
         if (g->n == 0)
@@ -1597,7 +1750,8 @@ static int step_all(float dt)
             keys_charset(0);
         }
     }
-    List *lists[] = {&l_recents, &l_favs, &l_settings, depth > 0 ? &stack[depth - 1].list : NULL};
+    List *lists[] = {&l_recents, &l_favs, &l_settings, depth > 0 ? &stack[depth - 1].list : NULL,
+                      tdepth > 0 ? &tools[tdepth - 1].list : NULL};
     for (size_t i = 0; i < sizeof lists / sizeof lists[0]; i++)
         if (lists[i]) {
             STEP(&lists[i]->fy, SPRING_MOVE);
@@ -1636,15 +1790,11 @@ static void settings_build(void)
     settings_add("Wi-Fi", "@wifi", ICON_WIFI);
     settings_add("Bluetooth", "@bt", ICON_BLUETOOTH);
     settings_add("Display", "@display", ICON_MONITOR);
-    char *tools = strfmt("%s/Apps/SystemTools", sd_root());
-    char *cfg = strfmt("%s/launch.sh", tools);
-    if (access(cfg, F_OK) == 0) {
-        Item *it = settings_add("System Tools", tools, ICON_WRENCH);
-        it->launch = cfg;
-    } else {
-        free(cfg);
-    }
-    free(tools);
+    char *menu = tools_root();
+    if (access(menu, F_OK) == 0)
+        settings_add("System Tools", "@tools", ICON_WRENCH);
+    free(menu);
+    settings_add("Refresh games", "@refresh", ICON_ROTATE_CCW);
     /* Everything not covered natively (sound, hotspot, language, keys...)
      * stays in the stock menu: no launch command makes preload.sh run it. */
     settings_add("TrimUI settings", "", ICON_SLIDERS);
@@ -1723,6 +1873,7 @@ int main(int argc, char **argv)
     list_init(&l_settings, settings.n);
     grid_init(&g_games, emus.n);
     grid_init(&g_apps, apps.n);
+    tools_restore();
 
     place_pill();
     spring_snap(&pill_x, pill_x.target);
