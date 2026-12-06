@@ -1,10 +1,10 @@
 #!/bin/sh
-rm /tmp/nightmode
+[ ! -e /tmp/nightmode ] || rm /tmp/nightmode
 UDISK_TIRMUI_DIR=/mnt/UDISK/trimui_dir
 SDCARD_TRIMUI_DIR=/mnt/SDCARD/trimui
 export LD_LIBRARY_PATH=/usr/trimui/lib:${SDCARD_TRIMUI_DIR}/lib
 
-rm -f /var/trimui_inputd/ra_hotkey
+[ ! -e /var/trimui_inputd/ra_hotkey ] || rm -f /var/trimui_inputd/ra_hotkey
 
 runifnecessary() {
     a=$(pgrep "$1")

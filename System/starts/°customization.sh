@@ -9,11 +9,13 @@ fi
 
 ################ CrossMix-OS Version Splashscreen ################
 
-version=$(cat /mnt/SDCARD/System/usr/trimui/crossmix-version.txt)
+version=
+IFS= read -r version </mnt/SDCARD/System/usr/trimui/crossmix-version.txt
 /mnt/SDCARD/System/usr/trimui/scripts/infoscreen.sh -i "$Current_bg" -m "CrossMix OS v$version"
 
 ################ CrossMix-OS internal storage Customization ################
-FW_patched_version=$(cat /usr/trimui/crossmix-version.txt)
+FW_patched_version=
+IFS= read -r FW_patched_version </usr/trimui/crossmix-version.txt
 
 if [ "$version" != "$FW_patched_version" ]; then
 

@@ -31,8 +31,19 @@ if [ ! -f "$CrossMixFWfile" ]; then
     exit 0
 fi
 
-Current_FW_Revision=$(grep 'DISTRIB_DESCRIPTION' /etc/openwrt_release | cut -d '.' -f 3)
-Required_FW_Revision=$(sed -n '2p' "$CrossMixFWfile")
+Current_FW_Revision=
+while IFS= read -r release_line; do
+    case "$release_line" in
+    *DISTRIB_DESCRIPTION*.*.*)
+        release_field="${release_line#*.*.}"
+        Current_FW_Revision="${release_field%%.*}"
+        ;;
+    *DISTRIB_DESCRIPTION*.*) Current_FW_Revision= ;;
+    *DISTRIB_DESCRIPTION*) Current_FW_Revision="$release_line" ;;
+    esac
+done </etc/openwrt_release
+Required_FW_Revision=
+{ read -r _ && IFS= read -r Required_FW_Revision; } <"$CrossMixFWfile"
 
 # Function to check CRC and update message
 check_firmware_crc() {

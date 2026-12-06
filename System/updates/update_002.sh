@@ -1,9 +1,12 @@
 #!/bin/sh
 
 # HEADER
-mkdir -p /etc/ex_update
-UPDATE_DIR="/mnt/SDCARD/System/updates/$(basename "$0" | cut -d'.' -f 1)"
-UPDATE_ID="$(basename "$UPDATE_DIR" | cut -d'_' -f 2)"
+[ -d /etc/ex_update ] || mkdir -p /etc/ex_update
+UPDATE_NAME="${0##*/}"
+UPDATE_NAME="${UPDATE_NAME%%.*}"
+UPDATE_DIR="/mnt/SDCARD/System/updates/$UPDATE_NAME"
+UPDATE_ID="${UPDATE_NAME#*_}"
+UPDATE_ID="${UPDATE_ID%%_*}"
 
 if [ -f "/etc/ex_update/$UPDATE_ID" ]; then
     exit 0

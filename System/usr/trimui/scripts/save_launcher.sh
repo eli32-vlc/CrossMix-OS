@@ -13,14 +13,14 @@ save_launcher() {
     fi
 }
 
-button_state.sh L
+button_state L
 if [ $? -eq 10 ]; then
     save_launcher "$1"
     echo -e "{ \"type\":\"info\", \"size\":2, \"duration\":3000, \"x\":660, \"y\":0,  \"message\":\"Game preset created: $Launcher_name\",  \"icon\":\"\" }" >/tmp/trimui_osd/osd_toast_msg
 fi
 
 # Save launcher as default one
-button_state.sh R
+button_state R
 if [ $? -eq 10 ]; then
     save_launcher
     echo -e "{ \"type\":\"info\", \"size\":2, \"duration\":3000, \"x\":660, \"y\":0,  \"message\":\"Emu preset created: $Launcher_name\",  \"icon\":\"\" }" >/tmp/trimui_osd/osd_toast_msg

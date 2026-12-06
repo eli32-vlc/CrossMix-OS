@@ -2,7 +2,7 @@
 
 source /mnt/SDCARD/System/etc/ex_config
 
-mkdir -p ~/.config/
+[ -d ~/.config/ ] || mkdir -p ~/.config/
 
 /mnt/SDCARD/System/bin/ex_update.sh
 

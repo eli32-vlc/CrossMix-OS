@@ -58,7 +58,10 @@ print_var "ROM_FILENAME_NOEXT" "$ROM_FILENAME_NOEXT"
 print_var "EMU_DIR" "$EMU_DIR"
 print_blue "======================="
 
-/mnt/SDCARD/System/usr/trimui/scripts/button_state.sh A
+# shellcheck source=/dev/null
+. /mnt/SDCARD/System/usr/trimui/scripts/button_state.sh
+
+button_state A
 if [ $? -eq 10 ]; then
     if ! pgrep -f "activities gui"; then
         /mnt/SDCARD/System/bin/activities gui "$1"
@@ -66,7 +69,7 @@ if [ $? -eq 10 ]; then
     fi
 fi
 
-/mnt/SDCARD/System/usr/trimui/scripts/button_state.sh Y
+button_state Y
 if [ $? -eq 10 ]; then
     source /mnt/SDCARD/System/usr/trimui/scripts/romscripts/.romscript_launcher.sh
     exit
