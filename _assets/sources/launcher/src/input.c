@@ -19,7 +19,7 @@ static int fd = -1;
 static int held[PAD_COUNT];
 static Uint32 held_since[PAD_COUNT], next_rep[PAD_COUNT];
 static struct input_absinfo stick[2];  /* left stick X, Y; maximum 0 = none */
-static int hat[2], stick_v[2], stick_dir[2];
+static int hat[2], stick_v[2], stick_dir[2], stick_moved;
 static Button queue[32];
 static int qn;
 
@@ -139,9 +139,18 @@ int input_poll(Uint32 now, Button *out, int max)
                     dirs_update(now);
                 } else if (ev[i].type == EV_ABS && (ev[i].code == ABS_X || ev[i].code == ABS_Y)) {
                     stick_v[ev[i].code - ABS_X] = ev[i].value;
+                    stick_moved = 1;
+                } else if (ev[i].type == EV_SYN && stick_moved) {
+                    stick_moved = 0;
                     stick_update();
                     dirs_update(now);
                 }
+            }
+            /* Both axes of one stick report together; act once per report. */
+            if (stick_moved) {
+                stick_moved = 0;
+                stick_update();
+                dirs_update(now);
             }
         }
     }
