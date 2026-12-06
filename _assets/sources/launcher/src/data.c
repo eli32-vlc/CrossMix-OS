@@ -715,4 +715,31 @@ static int launch_with(const Item *it, const Item *recent)
     return r;
 }
 
-int launch_app(const Item *it) { return write_cmd(it->path, it->launch, NULL); }
+#define APP_HANDOFF "/tmp/crossmix_launcher_app"
+#define STOCK_STATE "/tmp/state.json"
+
+int launch_app(const Item *it)
+{
+    int r = write_cmd(it->path, it->launch, NULL);
+    if (r != 0)
+        return r;
+    int fd = open(APP_HANDOFF, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0)
+        fprintf(stderr, "launcher: cannot write %s: %s\n", APP_HANDOFF, strerror(errno));
+    else
+        close(fd);
+    return 0;
+}
+
+/* Apps such as System Tools, Scraper and Boot Logo hand navigation to the
+ * stock menu by writing /tmp/state.json. When the app just launched did so,
+ * the stock MainUI must run this time to open that list. */
+int stock_menu_requested(void)
+{
+    struct stat mark, state;
+    if (stat(APP_HANDOFF, &mark) != 0)
+        return 0;
+    if (unlink(APP_HANDOFF) != 0)
+        fprintf(stderr, "launcher: cannot remove %s: %s\n", APP_HANDOFF, strerror(errno));
+    return stat(STOCK_STATE, &state) == 0 && state.st_mtime >= mark.st_mtime;
+}

@@ -65,5 +65,7 @@ int launch_rom(const Item *it);
 int launch_app(const Item *it);
 int launcher_enabled(void);
 int resume_pending(void);
+/* An app launched from here asked the stock menu to open one of its lists. */
+int stock_menu_requested(void);
 
 #endif

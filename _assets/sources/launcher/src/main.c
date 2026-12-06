@@ -1674,7 +1674,7 @@ int main(int argc, char **argv)
 #else
     (void)argc;
     (void)argv;
-    if (!launcher_enabled() || resume_pending())
+    if (!launcher_enabled() || resume_pending() || stock_menu_requested())
         return 0;
 #endif
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
