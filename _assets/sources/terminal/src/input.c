@@ -29,8 +29,18 @@ static void push(Button b)
         queue[qn++] = b;
 }
 
+static int no_repeat[PAD_COUNT];
+
+void input_set_repeat(Button b, int on)
+{
+    if (b > PAD_NONE && b < PAD_COUNT)
+        no_repeat[b] = !on;
+}
+
 static int repeats(Button b)
 {
+    if (no_repeat[b])
+        return 0;
     return b == PAD_UP || b == PAD_DOWN || b == PAD_LEFT || b == PAD_RIGHT ||
            b == PAD_L || b == PAD_R || b == PAD_X;
 }

@@ -19,6 +19,8 @@ int input_poll(Uint32 now_ms, Button *out, int max);
 int input_next_repeat(Uint32 now_ms);
 /* Queue a press programmatically (scripted runs / dev keyboard bridge). */
 void input_inject(Button b);
+/* Turns auto-repeat for one button on or off (L toggles Ctrl in the keyboard). */
+void input_set_repeat(Button b, int on);
 void input_close(void);
 
 #endif

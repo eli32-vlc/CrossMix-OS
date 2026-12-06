@@ -666,6 +666,7 @@ int main(int argc, char **argv)
 
         /* Gamepad input */
         Button bs[32];
+        input_set_repeat(PAD_L, !osk.open);
         int nb = input_poll(now, bs, 32);
         for (int i = 0; i < nb; i++) {
             handle_terminal_button(bs[i], &vt, &pty, &osk, &running);
