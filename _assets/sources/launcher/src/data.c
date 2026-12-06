@@ -265,8 +265,8 @@ void emus_load(EmuList *out)
             const cJSON *c;
             cJSON_ArrayForEach(c, ll) {
                 const char *cn = jstr(c, "name"), *cl = jstr(c, "launch");
-                if (!cn || !cl)
-                    continue;
+                if (!cn || !cl || !*cl)
+                    continue; /* section headers have no launch script */
                 e.core_name[e.ncores] = strdup(cn);
                 e.core_launch[e.ncores++] = resolve(dir, cl);
             }
