@@ -40,6 +40,18 @@ color_to_rgb() {
     esac
 }
 
+# Convert a config.json colour ("#AARRGGBB" or "#RRGGBB") to "R,G,B"
+argb_to_rgb() {
+    hex="${1#\#}"
+    [ ${#hex} -eq 8 ] && hex="${hex#??}"
+    case "$hex" in
+    [0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]) ;;
+    *) return 1 ;;
+    esac
+    gb="${hex#??}"
+    printf '%d,%d,%d' "0x${hex%????}" "0x${gb%??}" "0x${gb#??}"
+}
+
 # Function to check if a value is a number (integer or floating-point)
 is_number() {
     case "$1" in
@@ -68,6 +80,7 @@ message=" "
 font_file="/mnt/SDCARD/System/resources/DejaVuSans.ttf"
 font_size=35
 color="220,220,220"
+color_set=0
 
 Current_Theme=$(/usr/trimui/bin/systemval theme)
 Current_Theme="${Current_Theme%/}"
@@ -133,6 +146,7 @@ while [ "$#" -gt 0 ]; do
         ;;
     -c)
         color=$(color_to_rgb "$2")
+        color_set=1
         shift 2
         ;;
     *) shift ;;
@@ -151,6 +165,13 @@ determine_image_path() {
         *) base_path="." ;;
         esac
 
+        # Check if an image made for the current theme exists
+        themed_image="$base_path/theme_$Current_Theme/$(basename "$image_name")"
+        if [ -f "$themed_image" ]; then
+            echo "$themed_image"
+            return
+        fi
+
         # Check if themed image exists
         themed_image="$base_path/style_$CrossMix_Style/${image_name##*/}"
         if [ -f "$themed_image" ]; then
@@ -159,6 +180,13 @@ determine_image_path() {
         fi
 
         echo "$image_name"
+        return
+    fi
+
+    # Check if an image made for the current theme exists
+    themed_image="$base_path/theme_$Current_Theme/$image_name"
+    if [ -f "$themed_image" ]; then
+        echo "$themed_image"
         return
     fi
 
@@ -181,6 +209,22 @@ determine_image_path() {
 
 # Determine the actual image path
 image=$(determine_image_path "$image")
+
+# Images made for the current theme use its panel colours, so the message takes its text colour
+if [ "$color_set" -eq 0 ]; then
+    case "$image" in
+    */theme_"$Current_Theme"/*)
+        theme_color=$(/mnt/SDCARD/System/bin/jq -r '.fontcolor.content_color1 // empty' "/mnt/SDCARD/Themes/$Current_Theme/config.json")
+        if [ -n "$theme_color" ]; then
+            if theme_rgb=$(argb_to_rgb "$theme_color"); then
+                color="$theme_rgb"
+            else
+                echo "Invalid content_color1 \"$theme_color\" in Themes/$Current_Theme/config.json, using $color."
+            fi
+        fi
+        ;;
+    esac
+fi
 
 # Set the library path
 PATH="/mnt/SDCARD/System/bin:$PATH"

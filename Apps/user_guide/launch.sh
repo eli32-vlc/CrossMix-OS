@@ -5,8 +5,8 @@ progdir=$(pwd)
 
 CrossMix_Style=$(/mnt/SDCARD/System/bin/jq -r '.["CROSSMIX STYLE"]' "/mnt/SDCARD/System/etc/crossmix.json")
 
-if [ -d "$progdir/theme_$CrossMix_Style" ]; then
-	cd "$progdir/theme_$CrossMix_Style"
+if [ -d "$progdir/style_$CrossMix_Style" ]; then
+	cd "$progdir/style_$CrossMix_Style"
 else
 	cd "$progdir"
 fi

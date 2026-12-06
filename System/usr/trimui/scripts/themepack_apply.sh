@@ -86,8 +86,8 @@ fi
 
 # Update autorun configuration with the appropriate icon
 if [ -n "$packname" ]; then
-    if [ -f "/mnt/SDCARD/trimui/res/crossmix-os/theme_$packname/icon.ico" ]; then
-        /mnt/SDCARD/System/usr/trimui/scripts/set_ra_cfg.sh /mnt/SDCARD/autorun.inf icon "trimui/res/crossmix-os/theme_$packname/icon.ico"
+    if [ -f "/mnt/SDCARD/trimui/res/crossmix-os/style_$style/icon.ico" ]; then
+        /mnt/SDCARD/System/usr/trimui/scripts/set_ra_cfg.sh /mnt/SDCARD/autorun.inf icon "trimui/res/crossmix-os/style_$style/icon.ico"
     else
         /mnt/SDCARD/System/usr/trimui/scripts/set_ra_cfg.sh /mnt/SDCARD/autorun.inf icon "trimui/res/crossmix-os/icon.ico"
     fi
