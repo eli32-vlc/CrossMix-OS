@@ -95,7 +95,10 @@ int pty_spawn(Pty *p, int cols, int rows, int cmd_argc, char **cmd_argv)
         setenv("COLORTERM", "truecolor", 1);
 
         if (cmd_argc > 0 && cmd_argv && cmd_argv[0]) {
-            if (cmd_argc == 1 && strchr(cmd_argv[0], ' ')) {
+            /* A single argument naming a file is a script path, even with spaces
+             * (System Tools passes "$0"); otherwise a string with spaces is a
+             * shell command line. */
+            if (cmd_argc == 1 && access(cmd_argv[0], F_OK) != 0 && strchr(cmd_argv[0], ' ')) {
                 const char *sh = pick_shell();
                 char *args[] = { (char *)sh, "-c", cmd_argv[0], NULL };
                 execvp(sh, args);
