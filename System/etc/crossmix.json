@@ -23,5 +23,6 @@
   "NightMode": "Toggle",
   "STARTUP APP": "MainUI",
   "CHECK UPDATE": 1,
-  "IN GAME MENU": 1
+  "IN GAME MENU": 1,
+  "HAPTICS": 1
 }

@@ -16,6 +16,7 @@ eval $(
         VNC_enabled=\(.["VNC"]//0)
         IngameMenu_enabled=\(.["IN GAME MENU"]//1)
         SmartLed_enabled=\(.["SMARTLED"]//0)
+        Haptics_enabled=\(.["HAPTICS"]//0)
         StartupApp=\(.["STARTUP APP"]//"MainUI")
         CheckUpdate=\(.["CHECK UPDATE"]//1)
         "' "/mnt/SDCARD/System/etc/crossmix.json"
@@ -169,6 +170,10 @@ fi
 if [ "$SmartLed_enabled" -eq 1 ]; then
 	cd /mnt/SDCARD/Apps/SmartLed || exit
 	./smartledd &
+fi
+
+if [ "$Haptics_enabled" -eq 1 ]; then
+	/mnt/SDCARD/System/bin/hapticd &
 fi
 
 if [ ! -f "/mnt/SDCARD/trimui/app/cmd_to_run.sh" ]; then
