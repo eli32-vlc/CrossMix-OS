@@ -18,6 +18,22 @@
         "iconlistsel":"#F0F0F0",
         "notify":"#000000",
         "popup":"#F0F0F0",
-        "popupsel":"#9BBC0F"
+        "popupsel":"#9BBC0F",
+        "nav_color1":"#80F0F0F0",
+        "nav_color2":"#FFF0F0F0",
+        "nav_color3":"#80F0F0F0",
+        "content_color1":"#FFF0F0F0",
+        "content_color2":"#80F0F0F0",
+        "content_color3":"#FF9BBC0F",
+        "content_color4":"#FF9BBC0F",
+        "stat_color1":"#FFF0F0F0",
+        "stat_color2":"#FF9BBC0F",
+        "menu_color1":"#FFF0F0F0",
+        "menu_color2":"#FF9BBC0F",
+        "popup_color1":"#FF9BBC0F",
+        "popup_color2":"#FFF0F0F0",
+        "popup_color3":"#FFF0F0F0",
+        "highlight_color1":"#FF9BBC0F",
+        "shadow_color1":"#FF000000"
     }
 } 
