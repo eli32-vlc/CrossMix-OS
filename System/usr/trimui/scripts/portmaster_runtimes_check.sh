@@ -149,10 +149,10 @@ echo -e "\n${YELLOW}All operations completed.${NC}"
 echo "-------------------------"
 
 if ! pgrep -f "portmaster_fix.sh" >/dev/null; then
-  if pgrep "SimpleTerminal" >/dev/null; then
+  if pgrep -x "Terminal" >/dev/null; then
     echo -e "${PURPLE}Exiting in 10 seconds...${NONE}\n"
     sleep 15
     echo "exiting"
-    killall -2 SimpleTerminal
+    killall -2 Terminal
   fi
 fi

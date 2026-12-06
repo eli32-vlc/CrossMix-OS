@@ -13,7 +13,7 @@ BOLD='\033[1m'
 UNDERLINE='\033[4m'
 BLINK='\x1b[5m'
 
-if pgrep "SimpleTerminal" >/dev/null; then
+if pgrep -x "Terminal" >/dev/null; then
     clear
 fi
 
@@ -28,13 +28,13 @@ echo -e "\n==== PortMaster Fix started at $timestamp ==="
 
 
 exit_simple_terminal() {
-    if pgrep "SimpleTerminal" >/dev/null; then
+    if pgrep -x "Terminal" >/dev/null; then
         echo -e "${PURPLE}Exiting in 10 seconds...${NONE}\n"
         echo "Logs will be available in"
         echo "/SDCARD/System/updates/portmaster_fix_$timestamp.log"
         sleep 15
         echo "exiting"
-        killall -2 SimpleTerminal
+        killall -2 Terminal
     fi
 }
 

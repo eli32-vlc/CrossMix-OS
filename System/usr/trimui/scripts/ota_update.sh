@@ -36,7 +36,7 @@ main() {
 		fi
 	fi
 	sleep 2
-	killall -2 SimpleTerminal
+	killall -2 Terminal
 
 }
 
