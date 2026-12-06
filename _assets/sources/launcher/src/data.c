@@ -1,0 +1,580 @@
+#define _GNU_SOURCE
+#include "data.h"
+#include "cJSON.h"
+
+#include <ctype.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define SDCARD "/mnt/SDCARD"
+#define RECENT_MAX 50
+
+char *strfmt(const char *fmt, ...)
+{
+    va_list ap;
+    char *out;
+    va_start(ap, fmt);
+    int n = vasprintf(&out, fmt, ap);
+    va_end(ap);
+    if (n < 0) {
+        fprintf(stderr, "launcher: out of memory\n");
+        exit(1);
+    }
+    return out;
+}
+
+const char *sd_root(void)
+{
+    const char *r = getenv("LAUNCHER_SDCARD");
+    return r && *r ? r : SDCARD;
+}
+
+/* Configs store absolute /mnt/SDCARD paths; development builds run from another root. */
+char *sd_path(const char *path)
+{
+    char *out;
+    size_t n = strlen(SDCARD);
+    if (strncmp(path, SDCARD, n) == 0 && (path[n] == '/' || path[n] == 0))
+        out = strfmt("%s%s", sd_root(), path + n);
+    else
+        out = strdup(path);
+    return out;
+}
+
+static char *join(const char *a, const char *b)
+{
+    char *out;
+    out = strfmt("%s/%s", a, b);
+    return out;
+}
+
+/* Lexical normalisation of "a/b/../c" (folders may not exist yet). */
+static char *normalise(const char *path)
+{
+    char *buf = strdup(path), *out = calloc(1, strlen(path) + 2);
+    char *save = NULL;
+    size_t len = 0;
+    for (char *tok = strtok_r(buf, "/", &save); tok; tok = strtok_r(NULL, "/", &save)) {
+        if (!strcmp(tok, "."))
+            continue;
+        if (!strcmp(tok, "..")) {
+            char *slash = strrchr(out, '/');
+            if (slash) {
+                *slash = 0;
+                len = (size_t)(slash - out);
+            }
+            continue;
+        }
+        out[len++] = '/';
+        strcpy(out + len, tok);
+        len += strlen(tok);
+    }
+    if (!len)
+        strcpy(out, "/");
+    free(buf);
+    return out;
+}
+
+static char *resolve(const char *base_dir, const char *p)
+{
+    if (!p || !*p)
+        return NULL;
+    if (p[0] == '/')
+        return sd_path(p);
+    char *j = join(base_dir, p);
+    char *n = normalise(j);
+    free(j);
+    return n;
+}
+
+static char *read_file(const char *path, size_t *len)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return NULL;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char *buf = malloc((size_t)n + 1);
+    size_t got = fread(buf, 1, (size_t)n, f);
+    fclose(f);
+    buf[got] = 0;
+    if (len)
+        *len = got;
+    return buf;
+}
+
+static cJSON *read_json(const char *path)
+{
+    char *buf = read_file(path, NULL);
+    if (!buf)
+        return NULL;
+    cJSON *j = cJSON_Parse(buf);
+    if (!j)
+        fprintf(stderr, "launcher: invalid JSON in %s\n", path);
+    free(buf);
+    return j;
+}
+
+static const char *jstr(const cJSON *o, const char *key)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, key);
+    return cJSON_IsString(v) ? v->valuestring : NULL;
+}
+
+static char *dupnull(const char *s) { return s ? strdup(s) : NULL; }
+
+static int is_dir(const char *path)
+{
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+int resume_pending(void)
+{
+    char *p = join(sd_root(), "trimui/app/cmd_to_run.sh");
+    int r = access(p, F_OK) == 0;
+    free(p);
+    return r;
+}
+
+int launcher_enabled(void)
+{
+    char *p = join(sd_root(), "System/etc/crossmix.json");
+    cJSON *j = read_json(p);
+    free(p);
+    const char *v = j ? jstr(j, "LAUNCHER") : NULL;
+    int on = v && !strcmp(v, "CrossMix");
+    cJSON_Delete(j);
+    return on;
+}
+
+/* ---------- emulators ---------- */
+
+static int ext_ok(const char *exts, const char *name)
+{
+    const char *dot = strrchr(name, '.');
+    if (!dot || dot == name)
+        return 0;
+    char key[40];
+    size_t n = strlen(dot + 1);
+    if (n + 3 > sizeof key)
+        return 0;
+    key[0] = '|';
+    for (size_t i = 0; i < n; i++)
+        key[i + 1] = (char)tolower((unsigned char)dot[1 + i]);
+    key[n + 1] = '|';
+    key[n + 2] = 0;
+    return strstr(exts, key) != NULL;
+}
+
+/* Folder entries MainUI does not list as games. */
+static int skip_entry(const char *name)
+{
+    return name[0] == '.' || !strcasecmp(name, "Imgs") || strstr(name, "_cache") != NULL;
+}
+
+static int count_roms(const char *dir, const char *exts)
+{
+    DIR *d = opendir(dir);
+    if (!d)
+        return 0;
+    int n = 0;
+    struct dirent *de;
+    while ((de = readdir(d))) {
+        if (skip_entry(de->d_name))
+            continue;
+        if (de->d_type == DT_DIR || ext_ok(exts, de->d_name))
+            n++;
+    }
+    closedir(d);
+    return n;
+}
+
+static int emu_cmp(const void *a, const void *b)
+{
+    return strcasecmp(((const Emu *)a)->label, ((const Emu *)b)->label);
+}
+
+void emus_load(EmuList *out)
+{
+    out->v = NULL;
+    out->n = 0;
+    char *emus = join(sd_root(), "Emus");
+    DIR *d = opendir(emus);
+    if (!d) {
+        fprintf(stderr, "launcher: cannot open %s: %s\n", emus, strerror(errno));
+        free(emus);
+        return;
+    }
+    int cap = 0;
+    struct dirent *de;
+    while ((de = readdir(d))) {
+        if (de->d_name[0] == '.' || de->d_name[0] == '_')
+            continue;
+        char *dir = join(emus, de->d_name);
+        char *cfg = join(dir, "config.json");
+        cJSON *j = read_json(cfg);
+        free(cfg);
+        const char *rp = j ? jstr(j, "rompath") : NULL;
+        const char *launch = j ? jstr(j, "launch") : NULL;
+        if (!rp || !launch) {
+            cJSON_Delete(j);
+            free(dir);
+            continue;
+        }
+        Emu e = {0};
+        e.dir = dir;
+        e.name = strdup(de->d_name);
+        const char *label = jstr(j, "label");
+        e.label = strdup(label ? label : de->d_name);
+        e.launch = resolve(dir, launch);
+        e.rompath = resolve(dir, rp);
+        e.imgpath = resolve(dir, jstr(j, "imgpath"));
+        e.icon = resolve(dir, jstr(j, "icon"));
+        const char *ext = jstr(j, "extlist");
+        e.exts = strfmt("|%s|", ext ? ext : "");
+        for (char *c = e.exts; *c; c++)
+            *c = (char)tolower((unsigned char)*c);
+        cJSON_Delete(j);
+        e.count = count_roms(e.rompath, e.exts);
+        if (e.count == 0) {
+            free(e.label); free(e.dir); free(e.name); free(e.launch);
+            free(e.rompath); free(e.imgpath); free(e.icon); free(e.exts);
+            continue;
+        }
+        if (out->n == cap) {
+            cap = cap ? cap * 2 : 32;
+            out->v = realloc(out->v, sizeof(Emu) * (size_t)cap);
+        }
+        out->v[out->n++] = e;
+    }
+    closedir(d);
+    free(emus);
+    qsort(out->v, (size_t)out->n, sizeof(Emu), emu_cmp);
+}
+
+void emus_free(EmuList *l)
+{
+    for (int i = 0; i < l->n; i++) {
+        Emu *e = &l->v[i];
+        free(e->label); free(e->dir); free(e->name); free(e->launch);
+        free(e->rompath); free(e->imgpath); free(e->icon); free(e->exts);
+    }
+    free(l->v);
+    l->v = NULL;
+    l->n = 0;
+}
+
+const Emu *emu_for_rom(const EmuList *l, const char *rompath)
+{
+    const Emu *best = NULL;
+    size_t best_len = 0;
+    for (int i = 0; i < l->n; i++) {
+        size_t n = strlen(l->v[i].rompath);
+        if (n > best_len && !strncmp(rompath, l->v[i].rompath, n) && rompath[n] == '/') {
+            best = &l->v[i];
+            best_len = n;
+        }
+    }
+    return best;
+}
+
+/* ---------- items ---------- */
+
+static Item *items_push(ItemList *l)
+{
+    if (l->n == l->cap) {
+        l->cap = l->cap ? l->cap * 2 : 64;
+        l->v = realloc(l->v, sizeof(Item) * (size_t)l->cap);
+    }
+    Item *it = &l->v[l->n++];
+    memset(it, 0, sizeof *it);
+    return it;
+}
+
+void items_free(ItemList *l)
+{
+    for (int i = 0; i < l->n; i++) {
+        free(l->v[i].label); free(l->v[i].sublabel); free(l->v[i].path);
+        free(l->v[i].launch); free(l->v[i].img);
+    }
+    free(l->v);
+    memset(l, 0, sizeof *l);
+}
+
+static char *strip_ext(const char *name)
+{
+    char *s = strdup(name);
+    char *dot = strrchr(s, '.');
+    if (dot && dot != s)
+        *dot = 0;
+    return s;
+}
+
+static int item_cmp(const void *a, const void *b)
+{
+    const Item *x = a, *y = b;
+    if (x->is_dir != y->is_dir)
+        return y->is_dir - x->is_dir;
+    return strcasecmp(x->label, y->label);
+}
+
+void roms_load(const Emu *e, const char *folder, ItemList *out)
+{
+    memset(out, 0, sizeof *out);
+    DIR *d = opendir(folder);
+    if (!d) {
+        fprintf(stderr, "launcher: cannot open %s: %s\n", folder, strerror(errno));
+        return;
+    }
+    /* Box art keeps the folder structure below the ROM folder. */
+    const char *sub = folder + strlen(e->rompath);
+    struct dirent *de;
+    while ((de = readdir(d))) {
+        if (skip_entry(de->d_name))
+            continue;
+        int dir = de->d_type == DT_DIR;
+        if (de->d_type == DT_UNKNOWN || de->d_type == DT_LNK) {
+            char *p = join(folder, de->d_name);
+            dir = is_dir(p);
+            free(p);
+        }
+        if (!dir && !ext_ok(e->exts, de->d_name))
+            continue;
+        Item *it = items_push(out);
+        it->is_dir = dir;
+        it->label = dir ? strdup(de->d_name) : strip_ext(de->d_name);
+        it->path = join(folder, de->d_name);
+        it->launch = strdup(e->launch);
+        if (e->imgpath && !dir)
+            it->img = strfmt("%s%s/%s.png", e->imgpath, sub, it->label);
+    }
+    closedir(d);
+    qsort(out->v, (size_t)out->n, sizeof(Item), item_cmp);
+}
+
+/* recentlist.json / favourite2.json hold one JSON object per line. */
+static void lines_load(const char *file, const EmuList *emus, ItemList *out)
+{
+    memset(out, 0, sizeof *out);
+    char *path = join(sd_root(), file);
+    char *buf = read_file(path, NULL);
+    free(path);
+    if (!buf)
+        return;
+    char *save = NULL;
+    for (char *line = strtok_r(buf, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        cJSON *j = cJSON_Parse(line);
+        const char *rp = j ? jstr(j, "rompath") : NULL;
+        const char *launch = j ? jstr(j, "launch") : NULL;
+        if (!rp || !launch) {
+            if (*line && strspn(line, " \t\r") != strlen(line))
+                fprintf(stderr, "launcher: skipping malformed line in %s\n", file);
+            cJSON_Delete(j);
+            continue;
+        }
+        Item *it = items_push(out);
+        it->path = sd_path(rp);
+        it->launch = sd_path(launch);
+        const char *label = jstr(j, "label");
+        it->label = label ? strdup(label) : strip_ext(strrchr(it->path, '/') ? strrchr(it->path, '/') + 1 : it->path);
+        const char *img = jstr(j, "imgpath");
+        it->img = img && *img ? sd_path(img) : NULL;
+        const Emu *e = emu_for_rom(emus, it->path);
+        it->sublabel = dupnull(e ? e->label : jstr(j, "sublabel"));
+        cJSON_Delete(j);
+    }
+    free(buf);
+}
+
+void recents_load(const EmuList *emus, ItemList *out) { lines_load("Roms/recentlist.json", emus, out); }
+void favourites_load(const EmuList *emus, ItemList *out) { lines_load("Roms/favourite2.json", emus, out); }
+
+void apps_load(ItemList *out)
+{
+    memset(out, 0, sizeof *out);
+    char *apps = join(sd_root(), "Apps");
+    DIR *d = opendir(apps);
+    if (!d) {
+        fprintf(stderr, "launcher: cannot open %s: %s\n", apps, strerror(errno));
+        free(apps);
+        return;
+    }
+    struct dirent *de;
+    while ((de = readdir(d))) {
+        if (de->d_name[0] == '.')
+            continue;
+        char *dir = join(apps, de->d_name);
+        char *cfg = join(dir, "config.json");
+        cJSON *j = read_json(cfg);
+        free(cfg);
+        const char *launch = j ? jstr(j, "launch") : NULL;
+        const char *label = j ? jstr(j, "label") : NULL;
+        if (!launch || !label) {
+            cJSON_Delete(j);
+            free(dir);
+            continue;
+        }
+        Item *it = items_push(out);
+        it->label = strdup(label);
+        it->path = dir;
+        it->launch = resolve(dir, launch);
+        it->img = resolve(dir, jstr(j, "icon"));
+        cJSON_Delete(j);
+    }
+    closedir(d);
+    free(apps);
+    qsort(out->v, (size_t)out->n, sizeof(Item), item_cmp);
+}
+
+/* ---------- launching ---------- */
+
+/* Single-quote a string for /bin/sh. */
+static void put_quoted(FILE *f, const char *s)
+{
+    fputc('\'', f);
+    for (; *s; s++) {
+        if (*s == '\'')
+            fputs("'\\''", f);
+        else
+            fputc(*s, f);
+    }
+    fputc('\'', f);
+}
+
+static char *on_device(const char *path)
+{
+    /* Commands run on the device, so paths go back under /mnt/SDCARD. */
+    const char *root = sd_root();
+    size_t n = strlen(root);
+    char *out;
+    if (strcmp(root, SDCARD) && !strncmp(path, root, n))
+        out = strfmt("%s%s", SDCARD, path + n);
+    else
+        out = strdup(path);
+    return out;
+}
+
+static const char *cmd_file(void)
+{
+    const char *p = getenv("LAUNCHER_CMD_FILE");
+    return p && *p ? p : "/tmp/cmd_to_run.sh";
+}
+
+static int write_atomic(const char *path, const char *data, size_t len)
+{
+    char tmp[PATH_MAX];
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) {
+        fprintf(stderr, "launcher: cannot write %s: %s\n", tmp, strerror(errno));
+        return -1;
+    }
+    ssize_t w = write(fd, data, len);
+    int ok = w == (ssize_t)len && fsync(fd) == 0;
+    close(fd);
+    if (!ok || rename(tmp, path) != 0) {
+        fprintf(stderr, "launcher: cannot write %s: %s\n", path, strerror(errno));
+        unlink(tmp);
+        return -1;
+    }
+    return 0;
+}
+
+static int write_cmd(const char *dir, const char *launch, const char *arg)
+{
+    char *buf = NULL;
+    size_t len = 0;
+    FILE *f = open_memstream(&buf, &len);
+    char *ddir = on_device(dir), *dlaunch = on_device(launch);
+    fputs("#!/bin/sh\ncd ", f);
+    put_quoted(f, ddir);
+    fputs("\nchmod a+x ", f);
+    put_quoted(f, dlaunch);
+    fputc('\n', f);
+    put_quoted(f, dlaunch);
+    if (arg) {
+        char *darg = on_device(arg);
+        fputc(' ', f);
+        put_quoted(f, darg);
+        free(darg);
+    }
+    fputc('\n', f);
+    fclose(f);
+    free(ddir);
+    free(dlaunch);
+    int r = write_atomic(cmd_file(), buf, len);
+    if (r == 0)
+        chmod(cmd_file(), 0755);
+    free(buf);
+    return r;
+}
+
+static void recents_add(const Item *it)
+{
+    char *path = join(sd_root(), "Roms/recentlist.json");
+    char *old = read_file(path, NULL);
+    char *drom = on_device(it->path), *dlaunch = on_device(it->launch);
+    char *dimg = it->img ? on_device(it->img) : strdup("");
+    cJSON *j = cJSON_CreateObject();
+    cJSON_AddStringToObject(j, "label", it->label);
+    cJSON_AddStringToObject(j, "rompath", drom);
+    cJSON_AddStringToObject(j, "imgpath", dimg);
+    cJSON_AddStringToObject(j, "launch", dlaunch);
+    cJSON_AddNumberToObject(j, "type", 23);
+    char *line = cJSON_PrintUnformatted(j);
+    cJSON_Delete(j);
+
+    char *buf = NULL;
+    size_t len = 0;
+    FILE *f = open_memstream(&buf, &len);
+    fprintf(f, "%s\n", line);
+    int kept = 1;
+    if (old) {
+        char *save = NULL;
+        for (char *l = strtok_r(old, "\n", &save); l && kept < RECENT_MAX; l = strtok_r(NULL, "\n", &save)) {
+            cJSON *o = cJSON_Parse(l);
+            const char *rp = o ? jstr(o, "rompath") : NULL;
+            if (rp && strcmp(rp, drom)) {
+                fprintf(f, "%s\n", l);
+                kept++;
+            }
+            cJSON_Delete(o);
+        }
+    }
+    fclose(f);
+    write_atomic(path, buf, len);
+    free(buf); free(line); free(old); free(path); free(drom); free(dlaunch); free(dimg);
+}
+
+int launch_rom(const Item *it)
+{
+    char *dir = strdup(it->launch);
+    char *slash = strrchr(dir, '/');
+    if (slash)
+        *slash = 0;
+    int r = write_cmd(dir, it->launch, it->path);
+    free(dir);
+    if (r == 0)
+        recents_add(it);
+    return r;
+}
+
+int launch_app(const Item *it) { return write_cmd(it->path, it->launch, NULL); }
+
+/* trimui/app/preload.sh consumes this flag and lets the stock MainUI run once. */
+int request_classic_menu(void)
+{
+    const char *p = getenv("LAUNCHER_CLASSIC_FLAG");
+    return write_atomic(p && *p ? p : "/tmp/launcher_classic_once", "", 0);
+}
