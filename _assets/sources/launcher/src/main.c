@@ -462,8 +462,9 @@ static void refresh_games(Uint32 now)
 
 static int is_system_tools(const Item *app)
 {
-    size_t n = strlen(app->path);
-    return n >= 18 && !strcmp(app->path + n - 18, "/Apps/SystemTools");
+    static const char suffix[] = "/Apps/SystemTools";
+    size_t n = strlen(app->path), sn = sizeof suffix - 1;
+    return n >= sn && !strcmp(app->path + n - sn, suffix);
 }
 
 static void activate(Uint32 now)
