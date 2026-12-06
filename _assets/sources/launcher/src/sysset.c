@@ -180,6 +180,28 @@ int disp_set(int which, int value, char *msg, size_t n)
     return 0;
 }
 
+/* The stock MainUI applies the saved display settings when it starts; with
+ * the launcher in its place nothing did, so the screen stayed at the panel
+ * default until a setting was changed. Apply them once per boot. */
+#define DISP_APPLIED "/tmp/crossmix_display_applied"
+
+static void disp_apply_saved(void)
+{
+    if (access(P(DISP_APPLIED), F_OK) == 0)
+        return;
+    char msg[160];
+    int ok = 1;
+    for (int i = 0; i < DISP_COUNT; i++) {
+        if (disp_set(i, sys.disp[i], msg, sizeof msg) != 0) {
+            fprintf(stderr, "launcher: %s\n", msg);
+            ok = 0;
+        }
+    }
+    int fd = ok ? open(P(DISP_APPLIED), O_WRONLY | O_CREAT | O_CLOEXEC, 0644) : -1;
+    if (fd >= 0)
+        close(fd);
+}
+
 /* ---------- Wi-Fi: wpa_supplicant control interface ---------- */
 
 static int wpa_socket(int k)
@@ -776,6 +798,7 @@ void sys_init(void)
     const char *r = getenv("LAUNCHER_SYSROOT");
     snprintf(root, sizeof root, "%s", r ? r : "");
     load_system_json();
+    disp_apply_saved();
     ino = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     if (ino < 0) {
         fprintf(stderr, "launcher: inotify: %s\n", strerror(errno));
