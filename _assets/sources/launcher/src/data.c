@@ -741,5 +741,18 @@ int stock_menu_requested(void)
         return 0;
     if (unlink(APP_HANDOFF) != 0)
         fprintf(stderr, "launcher: cannot remove %s: %s\n", APP_HANDOFF, strerror(errno));
-    return stat(STOCK_STATE, &state) == 0 && state.st_mtime >= mark.st_mtime;
+    if (stat(STOCK_STATE, &state) != 0 || state.st_mtime < mark.st_mtime)
+        return 0;
+    /* A handoff names the list to open; apps such as EmuCleaner only reset
+     * the saved page positions. */
+    cJSON *j = read_json(STOCK_STATE);
+    const cJSON *list = j ? cJSON_GetObjectItemCaseSensitive(j, "list") : NULL;
+    const cJSON *e;
+    int open_list = 0;
+    cJSON_ArrayForEach(e, list) {
+        if (jstr(e, "emulaunch"))
+            open_list = 1;
+    }
+    cJSON_Delete(j);
+    return open_list;
 }
