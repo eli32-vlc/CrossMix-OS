@@ -164,7 +164,13 @@ else
 
         sync
 
-        FIRMWARE_PATH="/mnt/SDCARD/trimui/firmwares/firmware_${current_device}_v${Required_FW_Version}_${Required_FW_Revision}.7z.001"
+        # The shipped archive can be newer than the minimum required version.
+        FIRMWARE_PATH=
+        for fw_archive in /mnt/SDCARD/trimui/firmwares/firmware_${current_device}_v*.7z.001; do
+            [ -f "$fw_archive" ] && FIRMWARE_PATH="$fw_archive"
+        done
+        fw_name="${FIRMWARE_PATH##*_v}"
+        Shipped_FW_Version="${fw_name%%_*}"
         FIRMWARE_FILE="trimui_tg5040.awimg"
         message="Current   FW version: $Current_FW_Version - $Current_FW_Revision\nRequired FW version: $Required_FW_Version - $Required_FW_Revision\n \n \n"
         crc_verified=false
@@ -193,7 +199,7 @@ else
         fi
 
         if [ "$crc_verified" = false ]; then
-            message="${message}\n \nExtracting new firmware v$Required_FW_Version..."
+            message="${message}\n \nExtracting new firmware v$Shipped_FW_Version..."
             pkill presenter
             sleep 0.5
             /mnt/SDCARD/System/usr/trimui/scripts/infoscreen2.sh -m "$message" -fs 12 -fi 0 -p top-left -fb -sp -ff "/mnt/SDCARD/Themes/CrossMix - OS/wqy-microhei.ttf" -i "/mnt/SDCARD/trimui/firmwares/FW_Screen_Wait.jpg" &
