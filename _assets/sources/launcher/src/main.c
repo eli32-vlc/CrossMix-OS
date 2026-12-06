@@ -448,6 +448,10 @@ static void refresh_games(Uint32 now)
     emus_load(&emus);
     recents_load(&emus, &recents);
     favourites_load(&emus, &favs);
+    if (search.indexed) {
+        items_free(&search.index);
+        search.indexed = 0;
+    }
     grid_init(&g_games, emus.n);
     list_init(&l_recents, recents.n);
     list_init(&l_favs, favs.n);
