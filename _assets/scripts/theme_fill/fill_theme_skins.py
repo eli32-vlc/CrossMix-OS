@@ -17,32 +17,58 @@ Every generated file keeps the stock file's pixel size. Its content comes from, 
 The palette is read from the theme: accent and fills from its own focus/selection
 assets, text colours from config.json.
 
+A theme file that is a byte-identical copy of the stock asset also shows the stock look.
+Those copies are replaced the same way, except in the themes listed in KEEP_STOCK_COPIES.
+
+Every written file carries a PNG text chunk (GENERATED_TAG). On the next run those files
+are not treated as theme art: they are written again from the same sources, so running
+the script again gives the same output. Files are then optimised losslessly with optipng.
+
 Usage: fill_theme_skins.py <stock skin dir> <Themes dir> [theme ...]
-Only files that are missing are written; existing theme files are never touched.
+Files the theme author drew are never touched.
 """
 import colorsys
+import copy
 import json
 import os
+import subprocess
 import sys
 from collections import Counter
 
 import numpy as np
-from PIL import Image
+from PIL import Image, PngImagePlugin
 
 # Files MainUI/libtmenu reference by name (strings in the v1.1.1 binaries) that are
 # theme-neutral or never drawn, so they are not generated:
 #  - lang_*.png, best-*-icon.png, bg-menu-01.png, ic-folder-530.png, ic-setting-wifi-04/05,
 #    ic-wifi-04/05, joypad-bg-menu-02.png, list-item-2line-bg-f/n.png, save-default.png:
 #    not referenced by MainUI or libtmenu.so at all.
-#  - background-mask.png, float-win-mask.png: plain black dimming masks.
+#  - background-mask.png, float-win-mask.png, best-mask-*.png: plain black masks.
 SKIP = {
-    "background-mask.png", "float-win-mask.png", "best-selected-icon.png",
+    "background-mask.png", "float-win-mask.png", "best-mask-selected.png",
+    "best-mask-unselected.png", "best-selected-icon.png",
     "best-unselected-icon.png", "bg-menu-01.png", "ic-folder-530.png",
     "ic-setting-wifi-04.png", "ic-setting-wifi-05.png", "ic-wifi-04.png", "ic-wifi-05.png",
     "joypad-bg-menu-02.png", "list-item-2line-bg-f.png", "list-item-2line-bg-n.png",
     "save-default.png",
 }
 SKIP_PREFIX = ("lang_",)
+
+# Themes whose stock copies are kept. Each of these is one of TrimUI's own official looks:
+# it reuses stock pieces on purpose, so the copies are the intended look, not a fallback.
+# Every other theme has its own visual identity, and its stock copies are replaced.
+KEEP_STOCK_COPIES = {
+    "TRIMUI Blue": "official TrimUI theme; stock icons and list bars are its design",
+    "TRIMUI Energy": "official TrimUI theme; stock unfocused nav icons are its design",
+    "TRIMUI HeyDW White": "official TrimUI theme built on the stock icon set",
+    "TRIMUI Retro": "official TrimUI theme built on the stock icon set",
+    "TRIMUI YaHei": "official TrimUI theme; stock buttons and list bars are its design",
+}
+
+GENERATED_TAG = ("Software", "CrossMix fill_theme_skins.py")
+
+# Stock assets whose accent is not the stock mint green: (name prefix, hue range in degrees).
+ACCENT_HUES = [("loading-", (25, 60)), ("progress-Full", (-20, 20)), ("icon-star", (25, 60))]
 
 # Same element, other size: take the theme's own version of it.
 ANALOG = {
@@ -61,7 +87,6 @@ ANALOG = {
     "list-item-2line-long-bg-f.png": ["bg-list-long-a.png"],
     "list-item-2line-short-bg-n.png": ["list-item-2line-long-bg-n.png", "bg-list-long-n.png"],
     "list-item-2line-short-bg-f.png": ["list-item-2line-long-bg-f.png", "bg-list-long-a.png"],
-    "loading-bg.png": ["bg-progress.png"],
     "bg-wifi-button-01-unselect.png": ["bg-button-01-unselect.png"],
     "bg-wifi-button-01-selected.png": ["bg-button-01-selected.png"],
     "bg-wifi-button-02-unselect.png": ["bg-button-02-unselect.png"],
@@ -270,6 +295,30 @@ class Palette:
                 f"panel={self.panel} fg={self.fg} nav_n={self.fg_nav_n} nav_f={self.fg_nav_f}")
 
 
+def rel_lum(rgb):
+    c = [v / 255 for v in rgb[:3]]
+    c = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in c]
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+
+def contrast(a, b):
+    la, lb = sorted((rel_lum(a), rel_lum(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+PROGRESS_CONTRAST_MIN = 3.0   # WCAG minimum for graphical objects
+
+
+def progress_palette(pal, track):
+    """Palette whose accent stands out on the progress track (the theme's own bg-progress)."""
+    if contrast(pal.accent, track) >= PROGRESS_CONTRAST_MIN:
+        return pal
+    best = max((pal.accent[:3], pal.fg, pal.panel[:3]), key=lambda c: contrast(c, track))
+    p = copy.copy(pal)
+    p.accent = tuple(best) + (255,)
+    return p
+
+
 def text_colour_for(name, pal):
     if name.startswith("nav-icon-"):
         return pal.fg_nav_n if name.endswith("-n.png") else pal.fg_nav_f
@@ -291,10 +340,12 @@ def recolour(stock, name, pal):
     out_rgb = a[..., :3].copy()
     out_a = alpha.copy()
 
-    # Stock accent: the mint green (hue ~150-165) and, on the in-game loading bar, gold.
+    # Stock accent: the mint green (hue ~150-165), plus the per-asset hues in ACCENT_HUES.
     accent_mask = (sat > 0.35) & (hue > 120) & (hue < 190)
-    if name.startswith("loading-"):
-        accent_mask |= (sat > 0.35) & (hue > 25) & (hue < 60)
+    shue = np.where(hue > 180, hue - 360, hue)
+    for prefix, (h0, h1) in ACCENT_HUES:
+        if name.startswith(prefix):
+            accent_mask |= (sat > 0.35) & (shue > h0) & (shue < h1)
     if accent_mask.any():
         ref = lum[accent_mask].max()
         shade = np.clip(lum / max(ref, 1e-6), 0, 1)[..., None]
@@ -322,6 +373,13 @@ def recolour(stock, name, pal):
     # Translucent black panels take the theme's panel alpha.
     dfill = dark & (alpha > 60) & (alpha < 250)
     out_a = np.where(dfill, alpha * pal.panel[3] / 179, out_a)
+
+    if name == "icon-app-default.png":
+        # Placeholder app icon: a dark tile with a lighter cube. Tile in the panel colour at
+        # the panel's opacity, cube in the text colour, like the theme's other icons.
+        t = np.clip((lum - 0.14) / 0.11, 0, 1)[..., None]
+        out_rgb = panel * (1 - t) + fg * t
+        out_a = alpha * (pal.panel[3] / 255 * (1 - t[..., 0]) + t[..., 0])
 
     out = np.dstack([np.clip(out_rgb, 0, 255), np.clip(out_a, 0, 255)]).astype(np.uint8)
     return Image.fromarray(out, "RGBA")
@@ -427,10 +485,23 @@ def same_as_stock(path, stock_dir):
     return a.size == b.size and np.array_equal(np.asarray(a), np.asarray(b))
 
 
+def is_generated(path):
+    with Image.open(path) as im:
+        return im.text.get(GENERATED_TAG[0]) == GENERATED_TAG[1] if hasattr(im, "text") else False
+
+
 def themed_files(skin, stock_dir):
-    """Theme skin files that are the theme's own art (stock copies left out)."""
+    """Theme skin files that are the theme author's own art: no stock copies, nothing we wrote."""
     return {f for f in os.listdir(skin)
-            if f.endswith(".png") and not same_as_stock(os.path.join(skin, f), stock_dir)}
+            if f.endswith(".png") and not is_generated(os.path.join(skin, f))
+            and not same_as_stock(os.path.join(skin, f), stock_dir)}
+
+
+def save_png(img, path):
+    info = PngImagePlugin.PngInfo()
+    info.add_text(*GENERATED_TAG)
+    img.save(path, pnginfo=info)
+    subprocess.run(["optipng", "-quiet", "-o2", path], check=True)
 
 
 def generate(name, theme_skin, stock_dir, pal, have):
@@ -470,6 +541,10 @@ def generate(name, theme_skin, stock_dir, pal, have):
                 return src, "analog"
             return nine_slice(src, size), "analog"
 
+    if name == "progress-Full.png" and theme_file("bg-progress.png"):
+        track = dominant(load(theme_file("bg-progress.png")), 1)
+        if track is not None:
+            pal = progress_palette(pal, track)
     return recolour(stock, name, pal), "recolour"
 
 
@@ -486,21 +561,26 @@ def main():
         if not os.path.isfile(os.path.join(tdir, "config.json")) or (only and theme not in only):
             continue
         skin = os.path.join(tdir, "skin")
-        have = set(os.listdir(skin))
         own = themed_files(skin, stock_dir)
+        keep = theme in KEEP_STOCK_COPIES
         pal = Palette(tdir, own)
         print(f"{theme}: {pal}")
         made = Counter()
+        kept = 0
         for name in stock_files:
-            if name in have:
+            path = os.path.join(skin, name)
+            if name in own:
+                continue
+            if keep and os.path.exists(path) and not is_generated(path):
+                kept += 1
                 continue
             img, how = generate(name, skin, stock_dir, pal, own)
             stock = Image.open(os.path.join(stock_dir, name))
             assert img.size == stock.size, (theme, name, img.size, stock.size)
-            img.convert(stock.mode).save(os.path.join(skin, name), optimize=True)
+            save_png(img.convert(stock.mode), path)
             made[how] += 1
-        print(f"  wrote {sum(made.values())} files {dict(made)}; "
-              f"{len(have & set(stock_files)) - len(own & set(stock_files))} existing files are stock copies")
+        note = f"; kept {kept} stock copies ({KEEP_STOCK_COPIES[theme]})" if keep else ""
+        print(f"  wrote {sum(made.values())} files {dict(made)}{note}")
 
 
 if __name__ == "__main__":

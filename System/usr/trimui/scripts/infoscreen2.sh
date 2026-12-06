@@ -80,6 +80,13 @@ determine_image_path() {
     if [ -f "$image_name" ]; then
         base_path=$(dirname "$image_name")
 
+        # Use the current theme's image when its panel suits presenter's light text
+        themed_image="$base_path/theme_$Current_Theme/$(basename "$image_name")"
+        if [ -f "$themed_image" ] && [ -f "$base_path/theme_$Current_Theme/presenter-readable" ]; then
+            echo "$themed_image"
+            return
+        fi
+
         # Check if themed image exists
         themed_image="$base_path/style_$CrossMix_Style/$(basename "$image_name")"
         if [ -f "$themed_image" ]; then
@@ -88,6 +95,13 @@ determine_image_path() {
         fi
 
         echo "$image_name"
+        return
+    fi
+
+    # Use the current theme's image when its panel suits presenter's light text
+    themed_image="$base_path/theme_$Current_Theme/$image_name"
+    if [ -f "$themed_image" ] && [ -f "$base_path/theme_$Current_Theme/presenter-readable" ]; then
+        echo "$themed_image"
         return
     fi
 

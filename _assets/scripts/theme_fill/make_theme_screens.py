@@ -8,12 +8,22 @@ except those in HANDMADE,
 composed only from that theme: its skin/bg.png, its popup panel (pop-bg.png), its
 logo (nav-logo.png), its button glyphs (tips-A/B.png), its font and text colour.
 
+Next to the images it writes two small files for the scripts on the device:
+  text-color          the theme's text colour as "R,G,B", used by infoscreen.sh for the message.
+  presenter-readable  written only when the panel behind the message is dark enough for the
+                      light text of the presenter binary (infoscreen2.sh), which has no
+                      text colour option: white on the measured panel must reach CONTRAST_MIN.
+                      Without it, infoscreen2.sh keeps its usual screen for that theme.
+
 Run fill_theme_skins.py first so every theme has the skin files used here.
 Usage: make_theme_screens.py <Themes dir> <trimui/res/crossmix-os dir> [theme ...]
 """
 import json
 import os
+import subprocess
 import sys
+
+import numpy as np
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -25,6 +35,8 @@ PANEL_BOX = (20, 64, 1260, 664)
 LOGO_BOX = (20, 12, 400, 52)
 HINT_Y = 692
 DIM = (0, 0, 0, 96)
+MESSAGE_BOX = (340, 260, 940, 460)   # where the message is drawn, centred on the screen
+CONTRAST_MIN = 4.5                   # WCAG AA for normal text
 # Themes whose CrossMix screens were drawn by hand: Cozy has style_Cozy, and the
 # default set in crossmix-os/ is the CrossMix - OS design.
 HANDMADE = {"Cozy", "CrossMix - OS"}
@@ -74,6 +86,25 @@ def with_hint(skin, img, glyph, label, font, colour):
     return img
 
 
+def luminance(rgb):
+    """WCAG relative luminance of an (..., 3) uint8 array."""
+    c = rgb.astype(np.float64) / 255
+    c = np.where(c <= 0.03928, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    return c @ np.array([0.2126, 0.7152, 0.0722])
+
+
+def white_text_contrast(img):
+    """Contrast of white text against the median luminance of the message area."""
+    area = np.asarray(img.convert("RGB").crop(MESSAGE_BOX))
+    lum = float(np.median(luminance(area)))
+    return 1.05 / (lum + 0.05)
+
+
+def save(img, path):
+    img.convert("RGB").save(path)
+    subprocess.run(["optipng", "-quiet", "-o2", path], check=True)
+
+
 def build(tdir, out_dir):
     skin = os.path.join(tdir, "skin")
     pal = Palette(tdir)
@@ -85,7 +116,16 @@ def build(tdir, out_dir):
     stop = with_hint(skin, info.copy(), "tips-B.png", "Stop & Exit", font, pal.fg)
     for name, img in (("bg-plain.png", plain), ("bg-info.png", info),
                       ("bg-exit.png", exit_), ("bg-stop-exit.png", stop)):
-        img.convert("RGB").save(os.path.join(out_dir, name), optimize=True)
+        save(img, os.path.join(out_dir, name))
+    with open(os.path.join(out_dir, "text-color"), "w") as f:
+        f.write("%d,%d,%d\n" % pal.fg)
+    contrast = white_text_contrast(info)
+    marker = os.path.join(out_dir, "presenter-readable")
+    if contrast >= CONTRAST_MIN:
+        open(marker, "w").close()
+    elif os.path.exists(marker):
+        os.remove(marker)
+    return contrast
 
 
 def main():
@@ -97,8 +137,9 @@ def main():
             continue
         if theme in HANDMADE:
             continue
-        build(tdir, os.path.join(res_dir, f"theme_{theme}"))
-        print(theme)
+        contrast = build(tdir, os.path.join(res_dir, f"theme_{theme}"))
+        print(f"{theme}: white text contrast {contrast:.1f}:1"
+              f"{'' if contrast >= CONTRAST_MIN else ', infoscreen2 keeps its usual screen'}")
 
 
 if __name__ == "__main__":

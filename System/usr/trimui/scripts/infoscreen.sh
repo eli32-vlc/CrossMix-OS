@@ -40,18 +40,6 @@ color_to_rgb() {
     esac
 }
 
-# Convert a config.json colour ("#AARRGGBB" or "#RRGGBB") to "R,G,B"
-argb_to_rgb() {
-    hex="${1#\#}"
-    [ ${#hex} -eq 8 ] && hex="${hex#??}"
-    case "$hex" in
-    [0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]) ;;
-    *) return 1 ;;
-    esac
-    gb="${hex#??}"
-    printf '%d,%d,%d' "0x${hex%????}" "0x${gb%??}" "0x${gb#??}"
-}
-
 # Function to check if a value is a number (integer or floating-point)
 is_number() {
     case "$1" in
@@ -210,20 +198,10 @@ determine_image_path() {
 # Determine the actual image path
 image=$(determine_image_path "$image")
 
-# Images made for the current theme use its panel colours, so the message takes its text colour
-if [ "$color_set" -eq 0 ]; then
-    case "$image" in
-    */theme_"$Current_Theme"/*)
-        theme_color=$(/mnt/SDCARD/System/bin/jq -r '.fontcolor.content_color1 // empty' "/mnt/SDCARD/Themes/$Current_Theme/config.json")
-        if [ -n "$theme_color" ]; then
-            if theme_rgb=$(argb_to_rgb "$theme_color"); then
-                color="$theme_rgb"
-            else
-                echo "Invalid content_color1 \"$theme_color\" in Themes/$Current_Theme/config.json, using $color."
-            fi
-        fi
-        ;;
-    esac
+# Images made for the current theme come with its text colour
+text_color_file="$(dirname "$image")/text-color"
+if [ "$color_set" -eq 0 ] && [ -f "$text_color_file" ]; then
+    color=$(cat "$text_color_file")
 fi
 
 # Set the library path
