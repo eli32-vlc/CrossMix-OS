@@ -18,7 +18,6 @@ eval $(
         SmartLed_enabled=\(.["SMARTLED"]//0)
         Haptics_enabled=\(.["HAPTICS"]//1)
         StartupApp=\(.["STARTUP APP"]//"MainUI")
-        CheckUpdate=\(.["CHECK UPDATE"]//1)
         "' "/mnt/SDCARD/System/etc/crossmix.json"
 )
 
@@ -108,9 +107,6 @@ wifi_workaround() {
 		fi
 	else
 		echo "[INFO] IP address already present on wlan0."
-	fi
-	if [ "$CheckUpdate" -eq 1 ]; then
-		/mnt/SDCARD/System/usr/trimui/scripts/update_notification.sh &
 	fi
 
 }

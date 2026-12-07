@@ -1185,26 +1185,6 @@ static void build_tz(void)
     free(dir);
 }
 
-static void build_themes(void)
-{
-    char *dir = strfmt("%s/Themes", sd_root());
-    char **v;
-    int n = dir_names(dir, 1, &v);
-    for (int i = 0; i < n; i++) {
-        char *cfg = strfmt("%s/%s/config.json", dir, v[i]);
-        char *name = json_file_str(cfg, "name"), *prev = json_file_str(cfg, "preview");
-        Row *r = row_add(R_PICK, 0, name ? name : v[i]);
-        r->arg = strfmt("%s/%s/", dir, v[i]);
-        r->img = strfmt("%s/%s/%s", dir, v[i], prev ? prev : "preview.png");
-        r->checked = !strcmp(r->arg, sys.theme);
-        free(name);
-        free(prev);
-        free(cfg);
-    }
-    names_free(v, n);
-    free(dir);
-}
-
 static void build_lang(void)
 {
     const char *dir = sys_path("/usr/trimui/res/lang");
@@ -1422,7 +1402,6 @@ static void form_build(int keep)
             row_info(i < 7 ? (int)icons[i] + 1 : 0, label[i], value[i]);
         break;
     }
-    case F_THEMES: build_themes(); break;
     case F_LANG: build_lang(); break;
     case F_SCRAPER: build_scraper(); break;
     case F_MEDIA: build_media(); break;
@@ -2550,7 +2529,6 @@ static void settings_build(void)
     settings_add("Display", "@display", ICON_MONITOR);
     settings_add("Sound", "@sound", ICON_VOLUME);
     settings_add("Controls", "@controls", ICON_JOYSTICK);
-    settings_add("Themes", "@themes", ICON_PALETTE);
     settings_add("Language", "@lang", ICON_LANGUAGES);
     settings_add("Date & Time", "@time", ICON_CLOCK);
     settings_add("About", "@about", ICON_INFO);

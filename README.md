@@ -22,6 +22,7 @@ CrossMix OS Sleek is a fork of [CrossMix-OS](https://github.com/cizia64/CrossMix
 - **Flat screens:** plain loading, shutdown and restart screens for every theme.
 - **Port fixes:** Weston and Godot ports (such as Stacktris) start, PortMaster installs no longer crash, and shutting down during a game closes the game first.
 - **Button fixes:** A/B prompts match the buttons, and the power button and brightness work at boot.
+- **Slimmer card:** stock themes, icon packs, backgrounds, the Best collection and the CrossMix online updater are removed, about 350 MB in all.
 
 ## Device support
 
@@ -32,9 +33,9 @@ Sleek is built for the **TrimUI Smart Pro** (1280×720) on firmware 1.1.1. It ha
 1. Install [CrossMix-OS 1.3.0](https://github.com/cizia64/CrossMix-OS/releases) on your SD card and boot it once.
 2. Download `CrossMix-OS-Sleek-<version>.zip` from this repository's [Releases](../../releases).
 3. Unzip it to the root of the SD card and let it overwrite files. Your ROMs, saves, BIOS and settings are not in the package, so they stay as they are.
-4. Boot the device.
+4. Boot the device. On the first boot, Sleek removes the stock themes, icon packs, backgrounds and Best collection it no longer uses.
 
-Updating CrossMix-OS through its built-in updater replaces Sleek's files; install Sleek again afterwards.
+Installing a stock CrossMix-OS update over Sleek replaces Sleek's files; install Sleek again afterwards.
 
 ## Getting the stock menu back
 
