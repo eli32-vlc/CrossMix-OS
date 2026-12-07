@@ -2708,6 +2708,11 @@ int main(int argc, char **argv)
 #endif
         int animating = step_all(dt);
 
+#ifdef LAUNCHER_DEV
+        /* Idle frames repeat the last image so recordings keep real time. */
+        if (rec && frame > 0 && !(dirty || animating || image_busy()))
+            fwrite(pixels, 1, sizeof pixels, rec);
+#endif
         if (dirty || animating || image_busy()) {
             render(now);
             SDL_RenderPresent(R);
