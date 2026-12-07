@@ -24,7 +24,7 @@ CrossMix OS Sleek is a fork of [CrossMix-OS](https://github.com/cizia64/CrossMix
 - **New launcher:** Games, Recents, Favorites, Apps and Settings tabs with animated focus, Inter type, Lucide icons and menu haptics. The left stick navigates like the D-pad.
 - **Native settings:** Wi-Fi, Bluetooth, Display, Sound, Controls (stick dead zone and sensitivity), Language, Date & Time, Hotspot, SSH and About, all without the stock menu.
 - **Native apps:** System Tools, Scraper, Boot Logo and a new Terminal with an on-screen keyboard.
-- **Flat screens:** plain loading, shutdown and restart screens for every theme.
+- **Flat screens:** volume, brightness and battery pop-ups, the in-game Select+Start menu, a loading spinner with the game name, and plain shutdown and restart screens.
 - **Port fixes:** Weston and Godot ports (such as Stacktris) start, PortMaster installs no longer crash, and shutting down during a game closes the game first.
 - **Button fixes:** A/B prompts match the buttons, and the power button and brightness work at boot.
 - **Slimmer card:** stock themes, icon packs, backgrounds, the Best collection and the CrossMix online updater are removed, about 350 MB in all.
