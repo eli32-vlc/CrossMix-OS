@@ -159,12 +159,6 @@ else
 fi
 
 # Display shutdown screen
-if [ -n "$Shutdown_Screen" ] && check_executable "$SCRIPTS_DIR/infoscreen.sh"; then
-    "$SCRIPTS_DIR/infoscreen.sh" -i "$Shutdown_Screen" -m "$Shutdown_Text" -fs 100 -t 1 &
-    log_message "Shutdown screen displayed"
-else
-    log_message "Cannot display shutdown screen"
-fi
 
 # Red LED animation during shutdown
 set_led_animation "FF0000" 10 500 1 &
@@ -191,6 +185,12 @@ else
 fi
 
 # Play shutdown sound
+if [ -n "$Shutdown_Screen" ] && check_executable "$SCRIPTS_DIR/infoscreen.sh"; then
+    "$SCRIPTS_DIR/infoscreen.sh" -i "$Shutdown_Screen" -m "$Shutdown_Text" -fs 100 -t 1 &
+    log_message "Shutdown screen displayed"
+else
+    log_message "Cannot display shutdown screen"
+fi
 aplay "$TRIMUI_DIR/res/sound/PowerOff.wav" -d 1
 
 sync
