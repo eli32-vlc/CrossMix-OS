@@ -113,6 +113,7 @@ if [ $exit_code -eq 10 ]; then # No shutdown and force current app to exit.
     if check_executable "$SCRIPTS_DIR/cmd_to_run_killer.sh"; then
         "$SCRIPTS_DIR/cmd_to_run_killer.sh" $sigkill_countdown
     fi
+    killall weston Xwayland gptokeyb gptokeyb2 2>/dev/null
     
     if [ "$SMARTLEDD_WAS_RUNNING" -eq 1 ]; then
         "/mnt/SDCARD/Apps/LedControl.pak/smartledd" &
@@ -160,6 +161,18 @@ if check_executable "$SCRIPTS_DIR/cmd_to_run_killer.sh"; then
 else
     log_message "Warning: cmd_to_run_killer.sh not available - some processes may remain"
 fi
+
+# Ports (Godot, Xwayland) keep their last frame on screen until the display
+# servers are gone, so close those before drawing the shutdown screen.
+stop_display_servers() {
+    killall weston Xwayland gptokeyb gptokeyb2 2>/dev/null
+    for i in 1 2 3 4 5; do
+        pidof weston Xwayland >/dev/null || return 0
+        sleep 0.1
+    done
+    killall -9 weston Xwayland 2>/dev/null
+}
+stop_display_servers
 
 # Play shutdown sound
 if [ -n "$Shutdown_Screen" ] && check_executable "$SCRIPTS_DIR/infoscreen.sh"; then

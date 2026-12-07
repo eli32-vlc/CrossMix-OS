@@ -32,6 +32,7 @@ typedef struct {
 enum {
     PREF_VOLUME, PREF_RUMBLE, PREF_KEYTONE, PREF_LED_ON, PREF_LED, PREF_DIMTIME,
     PREF_CLOCK24, PREF_NTP, PREF_HOSTAP, PREF_SSH, PREF_DEADZONE, PREF_SENSITIVITY,
+    PREF_HAPTICS,
     PREF_COUNT
 };
 #define DIM_NEVER (-1)
@@ -84,6 +85,8 @@ int lang_set(const char *file, char *msg, size_t n);
 const char *sys_path(const char *path);
 /* Model, firmware, CrossMix version, CPU, memory, storage: label/value pairs. */
 int sys_about(char (*label)[32], char (*value)[96], int max);
+int ssh_set_root_password(char *msg, size_t n);
+void ssh_root_password(char *out, size_t n);
 /* Hotspot network name and password from hostapd.conf. */
 void hostap_info(char *ssid, size_t sn, char *psk, size_t pn);
 #endif

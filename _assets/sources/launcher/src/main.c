@@ -1386,6 +1386,7 @@ static void form_build(int keep)
         row_pref(R_SLIDER, ICON_VOLUME + 1, "Volume", PREF_VOLUME, 1);
         row_pref(R_SLIDER, ICON_VIBRATE + 1, "Rumble", PREF_RUMBLE, 1);
         row_pref(R_SWITCH, ICON_KEYTONE + 1, "Key tone", PREF_KEYTONE, 1);
+        row_pref(R_SWITCH, ICON_VIBRATE + 1, "Haptics", PREF_HAPTICS, 1);
         break;
     case F_CONTROLS:
         row_pref(R_SLIDER, ICON_JOYSTICK + 1, "Stick dead zone", PREF_DEADZONE, 5);
@@ -1407,13 +1408,22 @@ static void form_build(int keep)
         row_pref(R_SWITCH, ICON_TERMINAL + 1, "SSH", PREF_SSH, 1);
         if (sys.pref[PREF_SSH])
             row_info(ICON_GLOBE + 1, "Address", wifi_connected() ? sys.wifi_ip : "Not connected");
+        {
+            char pw[64];
+            ssh_root_password(pw, sizeof pw);
+            row_info(ICON_LOCK + 1, "Root password", pw);
+            if (strcmp(pw, "1234")) {
+                Row *r = row_add(R_ACTION, ICON_KEY_ROUND + 1, "Set root password to 1234");
+                r->arg = strdup("@rootpw");
+            }
+        }
         break;
     case F_ABOUT: {
         char label[12][32], value[12][96];
-        static const IconId icons[] = {ICON_SMARTPHONE, ICON_INFO, ICON_INFO, ICON_CPU, ICON_MEMORY, ICON_HARD_DRIVE, ICON_TERMINAL};
+        static const IconId icons[] = {ICON_INFO, ICON_INFO, ICON_INFO, ICON_SMARTPHONE, ICON_INFO, ICON_CPU, ICON_MEMORY, ICON_HARD_DRIVE, ICON_TERMINAL};
         int n = sys_about(label, value, 12);
         for (int i = 0; i < n; i++)
-            row_info(i < 7 ? (int)icons[i] + 1 : 0, label[i], value[i]);
+            row_info(i < (int)(sizeof icons / sizeof icons[0]) ? (int)icons[i] + 1 : 0, label[i], value[i]);
         break;
     }
     case F_LANG: build_lang(); break;
@@ -1602,6 +1612,12 @@ static void form_handle(Button b, Uint32 now)
                 row_pick(r, now);
         } else if (r->kind == R_LINK) {
             form_push(r->id, r->arg);
+        } else if (r->kind == R_ACTION && r->arg && !strcmp(r->arg, "@rootpw")) {
+            if (ssh_set_root_password(sysmsg, sizeof sysmsg) != 0)
+                show_toast(sysmsg, now);
+            else
+                show_toast("Root password is now 1234", now);
+            form_build(1);
         } else if (r->kind == R_ACTION) {
             char *script = strfmt("%s/Emus/_Scraper/screenscraper.sh", sd_root());
             int rc = launch_tool(script, r->arg);
@@ -2225,7 +2241,7 @@ static void draw_form(void)
     case R_SWITCH: draw_hint(&hx, "A", r->v ? "Turn Off" : "Turn On"); break;
     case R_CHOICE: draw_hint(&hx, "A", "Change"); break;
     case R_LINK: draw_hint(&hx, "A", "Open"); break;
-    case R_ACTION: draw_hint(&hx, "A", "Scrape"); break;
+    case R_ACTION: draw_hint(&hx, "A", r->arg && !strcmp(r->arg, "@rootpw") ? "Set" : "Scrape"); break;
     case R_PICK:
         if (fm.form == F_BOOTLOGO) draw_hint(&hx, "A", "Flash");
         else if (!r->checked) draw_hint(&hx, "A", "Select");

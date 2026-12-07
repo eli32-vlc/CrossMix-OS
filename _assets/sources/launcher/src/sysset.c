@@ -111,10 +111,10 @@ static int write_atomic(const char *path, const char *data, size_t len)
 /* NULL: not kept in system.json (read from its own backend). */
 static const char *PREF_KEY[PREF_COUNT] = {
     "vol", "rumblelevel", "enablekeytone", "ledswitch", "ledvalue", "dimtime",
-    "24hourclock", "usenetworktime", "hostap", NULL, NULL, NULL};
-static const int PREF_DEF[PREF_COUNT] = {6, 4, 0, 1, 4, 300, 0, 1, 0, 0, 0, 100};
-const int PREF_MIN[PREF_COUNT] = {0, 0, 0, 0, 0, DIM_NEVER, 0, 0, 0, 0, 0, 50};
-const int PREF_MAX[PREF_COUNT] = {20, 5, 1, 1, 10, 1800, 1, 1, 1, 1, 50, 200};
+    "24hourclock", "usenetworktime", "hostap", NULL, NULL, NULL, NULL};
+static const int PREF_DEF[PREF_COUNT] = {6, 4, 0, 1, 4, 300, 0, 1, 0, 0, 0, 100, 1};
+const int PREF_MIN[PREF_COUNT] = {0, 0, 0, 0, 0, DIM_NEVER, 0, 0, 0, 0, 0, 50, 0};
+const int PREF_MAX[PREF_COUNT] = {20, 5, 1, 1, 10, 1800, 1, 1, 1, 1, 50, 200, 1};
 
 static void load_system_json(void)
 {
@@ -140,9 +140,12 @@ static void load_system_json(void)
     cJSON_Delete(j);
 }
 
-static int system_json_put(const char *key, cJSON *value)
+static char *sd_file(const char *rel);
+static void read_line(const char *path, char *out, size_t n);
+
+static int json_file_put(const char *path, const char *key, cJSON *value)
 {
-    char *s = slurp(P(SYSTEM_JSON));
+    char *s = slurp(path);
     cJSON *j = s ? cJSON_Parse(s) : NULL;
     free(s);
     if (!j) {
@@ -156,8 +159,33 @@ static int system_json_put(const char *key, cJSON *value)
         cJSON_AddItemToObject(j, key, value);
     char *out = cJSON_Print(j);
     cJSON_Delete(j);
-    int r = write_atomic(P(SYSTEM_JSON), out, strlen(out));
+    int r = write_atomic(path, out, strlen(out));
     free(out);
+    return r;
+}
+
+static int system_json_put(const char *key, cJSON *value)
+{
+    return json_file_put(P(SYSTEM_JSON), key, value);
+}
+
+static int crossmix_json_set(const char *key, int value)
+{
+    char *path = sd_file("System/etc/crossmix.json");
+    int r = json_file_put(path, key, cJSON_CreateNumber(value));
+    free(path);
+    return r;
+}
+
+static int crossmix_json_int(const char *key, int def)
+{
+    char *path = sd_file("System/etc/crossmix.json"), *s = slurp(path);
+    free(path);
+    cJSON *j = s ? cJSON_Parse(s) : NULL;
+    free(s);
+    cJSON *v = cJSON_GetObjectItem(j, key);
+    int r = cJSON_IsNumber(v) ? v->valueint : def;
+    cJSON_Delete(j);
     return r;
 }
 
@@ -217,6 +245,7 @@ int disp_set(int which, int value, char *msg, size_t n)
 
 enum { SHM_RUMBLESWITCH = 17 };
 static int shm_set(int key, int value, char *msg, size_t n);
+static int hw_request(const char *name, const char *content, char *msg, size_t n);
 
 static void disp_apply_saved(void)
 {
@@ -227,6 +256,11 @@ static void disp_apply_saved(void)
     /* The stock MainUI also switched rumble on; without it the motor and
      * hapticd stay silent. The Rumble slider has no off position. */
     if (shm_set(SHM_RUMBLESWITCH, 1, msg, sizeof msg) != 0)
+        fprintf(stderr, "launcher: %s\n", msg);
+    /* Likewise the saved volume: until it is set once, 0 still plays sound. */
+    char vol[16];
+    snprintf(vol, sizeof vol, "%d", sys.pref[PREF_VOLUME]);
+    if (hw_request("set_volume", vol, msg, sizeof msg) != 0)
         fprintf(stderr, "launcher: %s\n", msg);
     for (int i = 0; i < DISP_COUNT; i++) {
         if (disp_set(i, sys.disp[i], msg, sizeof msg) != 0) {
@@ -407,6 +441,30 @@ static int ssh_set(int on, char *msg, size_t n)
     return sh_bg(cmd, msg, n);
 }
 
+/* °customization.sh sets this password at every boot (CrossMix default: tina). */
+#define ROOT_PW_FILE "System/etc/root_password"
+
+void ssh_root_password(char *out, size_t n)
+{
+    char *p = sd_file(ROOT_PW_FILE);
+    read_line(p, out, n);
+    free(p);
+    if (!out[0])
+        snprintf(out, n, "tina");
+}
+
+int ssh_set_root_password(char *msg, size_t n)
+{
+    char *p = sd_file(ROOT_PW_FILE);
+    int r = write_atomic(p, "1234\n", 5);
+    free(p);
+    if (r != 0) {
+        say(msg, n, "Could not save the password: %s", strerror(errno));
+        return -1;
+    }
+    return sh_bg("echo 'root:1234' | chpasswd", msg, n);
+}
+
 /* ---- hotspot: what MainUI runs for its Hotspot switch ---- */
 
 static int hostap_set(int on, char *msg, size_t n)
@@ -484,6 +542,17 @@ int pref_set(int which, int value, char *msg, size_t n)
     case PREF_SENSITIVITY:
         r = ra_set("input_analog_sensitivity", value / 100.0, msg, n);
         break;
+    case PREF_HAPTICS: {   /* post_starts.sh starts hapticd at boot when "HAPTICS" is 1 */
+        if ((r = crossmix_json_set("HAPTICS", value)) != 0) {
+            say(msg, n, "Could not save the setting: %s", strerror(errno));
+            break;
+        }
+        char *cmd = value ? strfmt("pidof hapticd >/dev/null || %s/System/bin/hapticd", sd_root())
+                          : strfmt("killall hapticd");
+        r = sh_bg(cmd, msg, n);
+        free(cmd);
+        break;
+    }
     default:
         break;
     }
@@ -547,6 +616,7 @@ int lang_set(const char *file, char *msg, size_t n) { return json_str_set("langu
 static void prefs_load(void)
 {
     sys.pref[PREF_SSH] = ssh_enabled();
+    sys.pref[PREF_HAPTICS] = crossmix_json_int("HAPTICS", 1);
     double d;
     sys.pref[PREF_DEADZONE] = ra_get("input_analog_deadzone", &d) == 0 ? (int)(d * 100 + 0.5) : 0;
     sys.pref[PREF_SENSITIVITY] = ra_get("input_analog_sensitivity", &d) == 0 ? (int)(d * 100 + 0.5) : 100;
@@ -584,18 +654,18 @@ int sys_about(char (*label)[32], char (*value)[96], int max)
     int k = 0;
 #define ROW(l, ...) do { if (k < max) { snprintf(label[k], 32, "%s", l); snprintf(value[k], 96, __VA_ARGS__); k++; } } while (0)
     char a[40], b[40];
+    char *p = sd_file("System/usr/trimui/sleek-version.txt");
+    read_line(p, a, sizeof a);
+    free(p);
+    ROW("System", "CrossMix OS Sleek%s%s", a[0] ? " " : "", a);
+    ROW("Made by", "Zenith Rifle");
+    p = sd_file("System/usr/trimui/crossmix-version.txt");
+    read_line(p, a, sizeof a);
+    free(p);
+    ROW("Based on", "CrossMix-OS %s by Cizia", a[0] ? a : "");
     ROW("Model", "TrimUI Smart Pro");
     read_line(P("/etc/version"), a, sizeof a);
     ROW("Firmware", "%s", a[0] ? a : "Unknown");
-    char *p = sd_file("System/usr/trimui/crossmix-version.txt");
-    read_line(p, a, sizeof a);
-    free(p);
-    ROW("CrossMix", "%s", a[0] ? a : "Unknown");
-    p = sd_file("System/usr/trimui/sleek-version.txt");
-    read_line(p, a, sizeof a);
-    free(p);
-    if (a[0])
-        ROW("Sleek", "%s", a);
     long cores = 0;
     FILE *f = fopen(P("/proc/cpuinfo"), "r");
     char line[256];
@@ -897,8 +967,21 @@ static void wpa_event(char *msg, size_t n)
 
 int wifi_set_enabled(int on, char *msg, size_t n)
 {
+    /* hardwareservice handles one request at a time; a second toggle while
+     * the first is still running left Wi-Fi half on or half off. */
+    static struct timespec last;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    long ms = (ts.tv_sec - last.tv_sec) * 1000 + (ts.tv_nsec - last.tv_nsec) / 1000000;
+    char other[600];
+    snprintf(other, sizeof other, "%s/%s", P(FLAG_DIR), on ? "wifi_turn_off" : "wifi_turn_on");
+    if ((last.tv_sec && ms < 4000) || access(other, F_OK) == 0) {
+        say(msg, n, "Wi-Fi is still turning %s", on ? "off" : "on");
+        return -1;
+    }
     if (hw_request(on ? "wifi_turn_on" : "wifi_turn_off", "", msg, n) != 0)
         return -1;
+    last = ts;
     sys.wifi_on = on;
     if (!on)
         wpa_close();

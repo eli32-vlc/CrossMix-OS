@@ -11,7 +11,7 @@ fi
 
 version=
 IFS= read -r version </mnt/SDCARD/System/usr/trimui/crossmix-version.txt
-/mnt/SDCARD/System/usr/trimui/scripts/infoscreen.sh -i "$Current_bg" -m "CrossMix OS v$version"
+/mnt/SDCARD/System/usr/trimui/scripts/infoscreen.sh -i "$Current_bg" -m "CrossMix OS Sleek"
 
 ################ CrossMix-OS internal storage Customization ################
 FW_patched_version=
@@ -201,8 +201,22 @@ fi
 
 ######################### CrossMix-OS at each boot #########################
 
-# override empty password on firmware >= v1.1.1
-echo "root:tina" | chpasswd
+# override empty password on firmware >= v1.1.1 (Settings > SSH can change it)
+root_pw=$(head -n 1 /mnt/SDCARD/System/etc/root_password 2>/dev/null)
+echo "root:${root_pw:-tina}" | chpasswd
+
+# Keep the firmware copies of the shutdown script, the OSD and the pop-up skin
+# in sync with the card: the block above only copies them on a version change.
+sleek_sync() {
+    [ -f "$2" ] && ! cmp -s "$1" "$2" && cp "$1" "$2"
+}
+sleek_sync /mnt/SDCARD/System/usr/trimui/bin/kill_apps.sh /usr/trimui/bin/kill_apps.sh
+(cd /mnt/SDCARD/System/usr/trimui/res/osd && find . -type f) | while read -r f; do
+    sleek_sync "/mnt/SDCARD/System/usr/trimui/res/osd/$f" "/usr/trimui/osd/$f"
+done
+for f in "/mnt/SDCARD/Themes/CrossMix - OS/skin/"*.png; do
+    [ "${f##*/}" = bg.png ] || sleek_sync "$f" "/usr/trimui/res/skin/${f##*/}"
+done
 
 # Apply current led configuration
 /mnt/SDCARD/System/etc/led_config.sh &
