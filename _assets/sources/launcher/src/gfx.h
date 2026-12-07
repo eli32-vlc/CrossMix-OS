@@ -4,7 +4,7 @@
 
 typedef struct { Uint8 r, g, b, a; } Col;
 
-enum { F_TITLE, F_BODY, F_BODY_BOLD, F_SMALL, F_TAB, F_CARD, F_COUNT };
+enum { F_TITLE, F_BODY, F_BODY_BOLD, F_SMALL, F_TAB, F_CARD, F_HERO, F_COUNT };
 enum { ALIGN_LEFT, ALIGN_CENTER, ALIGN_RIGHT };
 typedef enum { IMG_PENDING, IMG_READY, IMG_MISSING } ImgState;
 

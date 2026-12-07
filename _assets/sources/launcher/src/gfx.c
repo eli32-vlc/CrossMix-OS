@@ -400,6 +400,7 @@ int gfx_init(SDL_Renderer *r, const char *font_dir)
         [F_TITLE] = {"Inter-SemiBold.ttf", 40}, [F_BODY] = {"Inter-Regular.ttf", 26},
         [F_BODY_BOLD] = {"Inter-SemiBold.ttf", 26}, [F_SMALL] = {"Inter-Regular.ttf", 20},
         [F_TAB] = {"Inter-SemiBold.ttf", 22}, [F_CARD] = {"Inter-Regular.ttf", 22},
+        [F_HERO] = {"Inter-SemiBold.ttf", 64},
     };
     for (int i = 0; i < F_COUNT; i++) {
         char path[1024];

@@ -98,6 +98,13 @@ static int tab = TAB_GAMES;
 static Spring pill_x, pill_w, content_a, content_x, fade;
 static Art art_cur, art_prev;
 static int exiting, dirty = 1;
+
+/* Boot intro, played once per boot. */
+#define INTRO_FLAG "/tmp/sleek_intro_shown"
+#define INTRO_MS 1700
+#define INTRO_OUT_MS 1300
+static int intro_on, intro_started;
+static Uint32 intro_t0;
 static char exit_title[256];
 static char toast[160];
 static Uint32 toast_until;
@@ -2416,11 +2423,35 @@ static void draw_loading(Uint32 now, float a)
         draw_text(F_BODY_BOLD, exit_title, cx, cy + ring + 40, col_alpha(C_SECOND, a), ALIGN_CENTER, 900);
 }
 
+static float ease_out(float t)
+{
+    t = clampf(t, 0, 1);
+    return 1 - (1 - t) * (1 - t) * (1 - t);
+}
+
+static void draw_intro(Uint32 now)
+{
+    float t = (float)(Sint32)(now - intro_t0);
+    float out = 1 - ease_out((t - INTRO_OUT_MS) / (INTRO_MS - INTRO_OUT_MS));
+    float a1 = ease_out(t / 550), a2 = ease_out((t - 350) / 550);
+    const char *name = "CrossMix OS ", *accent = "Sleek";
+    float w1 = (float)text_width(F_HERO, name), w2 = (float)text_width(F_HERO, accent);
+    float x = (W - w1 - w2) / 2, y = H / 2.0f - 70 + 18 * (1 - a1);
+    draw_text(F_HERO, name, x, y, col_alpha(C_LABEL, a1 * out), ALIGN_LEFT, W);
+    draw_text(F_HERO, accent, x + w1, y, col_alpha(C_ACCENT, a1 * out), ALIGN_LEFT, W);
+    draw_text(F_BODY, "by Zenith Rifle", W / 2.0f, H / 2.0f + 22 + 12 * (1 - a2),
+              col_alpha(C_SECOND, a2 * out), ALIGN_CENTER, W);
+}
+
 static void render(Uint32 now)
 {
     SDL_SetRenderDrawColor(R, C_BG.r, C_BG.g, C_BG.b, 255);
     SDL_RenderClear(R);
     gfx_frame();
+    if (intro_on) {
+        draw_intro(now);
+        return;
+    }
     draw_tabs();
     draw_status();
 
@@ -2583,11 +2614,18 @@ int main(int argc, char **argv)
         if (!strcmp(argv[i], "--script")) script_path = argv[++i];
         else if (!strcmp(argv[i], "--record")) record_path = argv[++i];
     }
+    for (int i = 1; i < argc; i++)
+        if (!strcmp(argv[i], "--intro")) intro_on = 1;
 #else
     (void)argc;
     (void)argv;
     if (resume_pending())
         return 0;
+    if (access(INTRO_FLAG, F_OK) != 0) {
+        FILE *f = fopen(INTRO_FLAG, "w");
+        if (f) fclose(f);
+        intro_on = 1;
+    }
 #endif
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
     if (SDL_Init(SDL_INIT_VIDEO) != 0) {
@@ -2691,6 +2729,21 @@ int main(int argc, char **argv)
         }
         Button bs[32];
         int nb = input_poll(now, bs, 32);
+        if (intro_on) {
+            if (!intro_started) {
+                intro_started = 1;
+                intro_t0 = now;
+            }
+            if (nb > 0 && (Sint32)(now - intro_t0) < INTRO_OUT_MS)
+                intro_t0 = now - INTRO_OUT_MS;
+            if ((Sint32)(now - intro_t0) >= INTRO_MS) {
+                intro_on = 0;
+                spring_snap(&fade, 0);
+                spring_set(&fade, 1);
+            }
+            nb = 0;
+            dirty = 1;
+        }
         for (int i = 0; i < nb; i++)
             handle(bs[i], now);
         if (image_pump())
@@ -2707,7 +2760,7 @@ int main(int argc, char **argv)
 #ifdef LAUNCHER_DEV
         if (script_path) dt = 1 / 60.0f;
 #endif
-        int animating = step_all(dt);
+        int animating = step_all(dt) | intro_on;
 
 #ifdef LAUNCHER_DEV
         /* Idle frames repeat the last image so recordings keep real time. */
