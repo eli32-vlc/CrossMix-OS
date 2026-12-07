@@ -533,7 +533,6 @@ static int json_str_set(const char *key, const char *v, char *dst, size_t dn, ch
 }
 
 int lang_set(const char *file, char *msg, size_t n) { return json_str_set("language", file, sys.lang, sizeof sys.lang, msg, n); }
-int theme_set(const char *dir, char *msg, size_t n) { return json_str_set("theme", dir, sys.theme, sizeof sys.theme, msg, n); }
 
 /* Values that live outside system.json, and what the stock MainUI applied
  * when it started: the time zone link. */

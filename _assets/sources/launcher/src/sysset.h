@@ -80,7 +80,6 @@ int disp_set(int which, int value, char *msg, size_t n);
 int pref_set(int which, int value, char *msg, size_t n);
 int tz_set(const char *zone, char *msg, size_t n);
 int lang_set(const char *file, char *msg, size_t n);
-int theme_set(const char *dir, char *msg, size_t n);
 /* A system path with LAUNCHER_SYSROOT in front. */
 const char *sys_path(const char *path);
 /* Model, firmware, CrossMix version, CPU, memory, storage: label/value pairs. */

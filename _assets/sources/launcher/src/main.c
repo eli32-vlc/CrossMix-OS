@@ -145,9 +145,9 @@ static struct {
 enum { R_SLIDER, R_SWITCH, R_CHOICE, R_INFO, R_PICK, R_LINK, R_ACTION };
 enum { SRC_NONE, SRC_PREF, SRC_DISP, SRC_SCRAPER };
 enum { F_DISPLAY, F_SOUND, F_CONTROLS, F_TIME, F_TZ, F_HOTSPOT, F_SSH, F_ABOUT,
-       F_THEMES, F_LANG, F_SCRAPER, F_MEDIA, F_REGION, F_BOOTLOGO };
+       F_LANG, F_SCRAPER, F_MEDIA, F_REGION, F_BOOTLOGO };
 static const char *FORM_TITLES[] = {"Display", "Sound", "Controls", "Date & Time", "Time Zone", "Hotspot",
-                                    "SSH", "About", "Themes", "Language", "Scraper", "Media Type", "Region",
+                                    "SSH", "About", "Language", "Scraper", "Media Type", "Region",
                                     "Boot Logo"};
 static const int DIM_OPTS[] = {120, 300, 600, 900, 1800, DIM_NEVER};
 static const char *const DIM_NAMES[] = {"2 minutes", "5 minutes", "10 minutes", "15 minutes", "30 minutes", "Never"};
@@ -527,7 +527,7 @@ static int is_system_tools(const Item *app)
 }
 
 static const struct { const char *path; int form; } SETTINGS_FORMS[] = {
-    {"@display", F_DISPLAY}, {"@sound", F_SOUND}, {"@controls", F_CONTROLS}, {"@themes", F_THEMES},
+    {"@display", F_DISPLAY}, {"@sound", F_SOUND}, {"@controls", F_CONTROLS},
     {"@lang", F_LANG}, {"@time", F_TIME}, {"@hotspot", F_HOTSPOT}, {"@ssh", F_SSH}, {"@about", F_ABOUT}};
 
 static void settings_page(const char *path, Uint32 now)
@@ -1353,7 +1353,7 @@ static void form_build(int keep)
     for (int i = 0; i < old_n && i < 64; i++)
         old[i] = fm.v[i].s;
     rows_free();
-    fm.art = fm.form == F_THEMES || fm.form == F_BOOTLOGO;
+    fm.art = fm.form == F_BOOTLOGO;
     switch (fm.form) {
     case F_DISPLAY:
         for (int i = 0; i < DISP_COUNT; i++) {
@@ -1505,7 +1505,6 @@ static void row_pick(Row *r, Uint32 now)
     int rc = 0;
     switch (fm.form) {
     case F_TZ: rc = tz_set(r->arg, sysmsg, sizeof sysmsg); break;
-    case F_THEMES: rc = theme_set(r->arg, sysmsg, sizeof sysmsg); break;
     case F_LANG: rc = lang_set(r->arg, sysmsg, sizeof sysmsg); break;
     case F_MEDIA: case F_REGION:
         rc = scraper_set(fm.form == F_MEDIA ? "Screenscraper_MediaType" : "Screenscraper_Region", r->arg);

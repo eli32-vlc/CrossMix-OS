@@ -41,16 +41,22 @@ for base in "$MENU" "$MENU/Imgs" "$MENU/Imgs_CrossMix - Refreshed"; do
 done
 rm -f "$MENU"/Menu_cache*.db
 
-theme=$(/usr/trimui/bin/systemval theme 2>/dev/null)
-if [ ! -d "$theme" ]; then
-    /usr/trimui/bin/systemval theme "$SD/Themes/CrossMix - OS/"
+if [ -x /usr/trimui/bin/systemval ]; then
+    theme=$(/usr/trimui/bin/systemval theme 2>/dev/null)
+    [ -d "$theme" ] || /usr/trimui/bin/systemval theme "$SD/Themes/CrossMix - OS/"
 fi
 
 json="$SD/System/etc/crossmix.json"
-if [ -f "$json" ] && "$SD/System/bin/jq" '. += {"CHECK UPDATE": 0} | .HAPTICS //= 1' "$json" >/tmp/sleek_cfg.json; then
+if [ -f "$json" ] && [ -x "$SD/System/bin/jq" ] && "$SD/System/bin/jq" '. += {"CHECK UPDATE": 0} | .HAPTICS //= 1' "$json" >/tmp/sleek_cfg.json; then
     mv /tmp/sleek_cfg.json "$json"
 fi
 
 sync
+for left in "$SD/Themes/Greys-Dark" "$SD/Icons/Greys-Dark" "$SD/Backgrounds" "$SD/Best" "$SD/Apps/OTA-update"; do
+    if [ -e "$left" ]; then
+        echo "Could not remove $left, will retry next boot"
+        exit 1
+    fi
+done
 touch "$MARKER"
 echo "Done!"
