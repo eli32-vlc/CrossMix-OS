@@ -98,6 +98,7 @@ static int tab = TAB_GAMES;
 static Spring pill_x, pill_w, content_a, content_x, fade;
 static Art art_cur, art_prev;
 static int exiting, dirty = 1;
+static char exit_title[256];
 static char toast[160];
 static Uint32 toast_until;
 static float ga = 1, gx;   /* content alpha and x offset for the frame being drawn */
@@ -383,6 +384,12 @@ static void start_exit(void)
     spring_set(&fade, 0);
 }
 
+static void start_launch(const char *title)
+{
+    snprintf(exit_title, sizeof exit_title, "%s", title ? title : "");
+    start_exit();
+}
+
 /* ---------- System Tools ---------- */
 
 /* Folders open when a System Tools script ran, reopened on the next start. */
@@ -560,12 +567,12 @@ static void activate(Uint32 now)
         } else if (tab == TAB_SETTINGS && it->path[0] == '@') {
             settings_page(it->path, now);
         } else if (tab == TAB_SETTINGS) {
-            if (it->launch && launch_app(it) == 0) start_exit();
+            if (it->launch && launch_app(it) == 0) start_launch(it->label);
             else show_toast("Could not open this", now);
         } else if (it->is_dir) {
             push_folder(stack[depth - 1].emu, it->path, it->label);
         } else if (launch_rom(it) == 0) {
-            start_exit();
+            start_launch(it->label);
         } else {
             show_toast("Could not start the game", now);
         }
@@ -583,7 +590,7 @@ static void activate(Uint32 now)
     } else if (app_form(&apps.v[g->focus]) >= 0) {
         form_open(app_form(&apps.v[g->focus]), now);
     } else if (launch_app(&apps.v[g->focus]) == 0) {
-        start_exit();
+        start_launch(apps.v[g->focus].label);
     } else {
         show_toast("Could not start the app", now);
     }
@@ -687,7 +694,7 @@ static void sheet_handle(Button b, Uint32 now)
             break;
         }
         if (launch_rom(&sheet.item) == 0)
-            start_exit();
+            start_launch(sheet.item.label);
         else
             show_toast("Could not start the game", now);
         sheet_close();
@@ -853,7 +860,7 @@ static void search_handle(Button b, Uint32 now)
         case PAD_Y: toggle_favourite(now); break;
         case PAD_X: sheet_open(now); break;
         case PAD_A:
-            if (launch_rom(&search.res.v[search.list.focus]) == 0) start_exit();
+            if (launch_rom(&search.res.v[search.list.focus]) == 0) start_launch(search.res.v[search.list.focus].label);
             else show_toast("Could not start the game", now);
             break;
         default: break;
@@ -2395,6 +2402,21 @@ static void render_main(void)
         draw_hint(&hx, "SELECT", "Search");
 }
 
+/* Eight dots chasing round a ring; the last frame stays up while the game loads. */
+static void draw_loading(Uint32 now, float a)
+{
+    const float cx = W / 2.0f, cy = H / 2.0f - 24, ring = 22, dot = 7;
+    int head = (int)(now / 90) % 8;
+    for (int i = 0; i < 8; i++) {
+        float ang = (float)i * 6.2831853f / 8 - 1.5707963f;
+        int age = (head - i + 8) % 8;
+        Col c = col_alpha(C_LABEL, a * (1 - age * 0.11f));
+        fill_rrect(cx + cosf(ang) * ring - dot / 2, cy + sinf(ang) * ring - dot / 2, dot, dot, dot / 2, c);
+    }
+    if (exit_title[0])
+        draw_text(F_BODY_BOLD, exit_title, cx, cy + ring + 40, col_alpha(C_SECOND, a), ALIGN_CENTER, 900);
+}
+
 static void render(Uint32 now)
 {
     SDL_SetRenderDrawColor(R, C_BG.r, C_BG.g, C_BG.b, 255);
@@ -2432,6 +2454,8 @@ static void render(Uint32 now)
         SDL_SetRenderDrawColor(R, 0, 0, 0, (Uint8)((1 - clampf(fade.x, 0, 1)) * 255));
         SDL_RenderFillRect(R, NULL);
     }
+    if (exiting)
+        draw_loading(now, 1 - clampf(fade.x, 0, 1));
 }
 
 /* ---------- animation ---------- */
@@ -2739,8 +2763,12 @@ int main(int argc, char **argv)
                 sys_pump(q, nq, now);
         }
 #endif
-        if (exiting && fade.x <= 0.02f)
+        if (exiting && fade.x <= 0.02f) {
+            spring_snap(&fade, 0);
+            render(SDL_GetTicks());
+            SDL_RenderPresent(R);
             running = 0;
+        }
     }
 #ifdef LAUNCHER_DEV
     if (rec) pclose(rec);
