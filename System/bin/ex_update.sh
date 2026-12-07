@@ -39,16 +39,14 @@ if [ -f "/mnt/SDCARD/trimui.portmaster.zip" ]; then
     unzip -o -d "/mnt/SDCARD/" "/mnt/SDCARD/trimui.portmaster.zip" >> "$UPDATES_DIR/update.log"
     rm -f "/mnt/SDCARD/trimui.portmaster.zip" >> "$UPDATES_DIR/update.log"
 
-    mkdir -p /roms/ports/PortMaster/
-    cp /mnt/SDCARD/Apps/PortMaster/PortMaster/control.txt /roms/ports/PortMaster/control.txt
-
     pkill -f sdl2imgshow
 fi
 
-if [ ! -f /roms/ports/PortMaster/control.txt ] && [ -f /mnt/SDCARD/Apps/PortMaster/PortMaster/control.txt ]; then
-    # Fix PortMaster
+# Ports and Westonpack fall back to /roms/ports/PortMaster; link it so it never goes stale.
+PM_CONTROL=/mnt/SDCARD/Apps/PortMaster/PortMaster/control.txt
+if [ -f "$PM_CONTROL" ] && [ "$(readlink /roms/ports/PortMaster/control.txt)" != "$PM_CONTROL" ]; then
     mkdir -p /roms/ports/PortMaster/
-    cp /mnt/SDCARD/Apps/PortMaster/PortMaster/control.txt /roms/ports/PortMaster/control.txt
+    ln -sf "$PM_CONTROL" /roms/ports/PortMaster/control.txt
 fi
 
 
