@@ -9,6 +9,11 @@ _A faster, flatter, Apple-style interface for CrossMix-OS on the TrimUI Smart Pr
 CrossMix OS Sleek is a fork of [CrossMix-OS](https://github.com/cizia64/CrossMix-OS) by Cizia. It keeps CrossMix's emulators, apps, configurations and PortMaster support, and replaces the stock TrimUI menu with a new native launcher.
 
 <p align="center">
+  <a href="_assets/readme/sleek/demo.mp4"><img src="_assets/readme/sleek/demo.gif" width="80%" alt="CrossMix OS Sleek launcher demo"></a>
+  <br><sub>Launcher demo, rendered on a PC from the real launcher code. <a href="_assets/readme/sleek/demo.mp4">Full 60 fps video</a></sub>
+</p>
+
+<p align="center">
   <img src="_assets/readme/sleek/games.png" width="49%"> <img src="_assets/readme/sleek/game.png" width="49%">
   <img src="_assets/readme/sleek/settings.png" width="49%"> <img src="_assets/readme/sleek/display.png" width="49%">
   <img src="_assets/readme/sleek/apps.png" width="49%"> <img src="_assets/readme/sleek/terminal.png" width="49%">
@@ -17,7 +22,7 @@ CrossMix OS Sleek is a fork of [CrossMix-OS](https://github.com/cizia64/CrossMix
 ## What Sleek changes
 
 - **New launcher:** Games, Recents, Favorites, Apps and Settings tabs with animated focus, Inter type, Lucide icons and menu haptics. The left stick navigates like the D-pad.
-- **Native settings:** Wi-Fi, Bluetooth, Display, Sound, Controls (stick dead zone and sensitivity), Themes, Language, Date & Time, Hotspot, SSH and About, all without the stock menu.
+- **Native settings:** Wi-Fi, Bluetooth, Display, Sound, Controls (stick dead zone and sensitivity), Language, Date & Time, Hotspot, SSH and About, all without the stock menu.
 - **Native apps:** System Tools, Scraper, Boot Logo and a new Terminal with an on-screen keyboard.
 - **Flat screens:** plain loading, shutdown and restart screens for every theme.
 - **Port fixes:** Weston and Godot ports (such as Stacktris) start, PortMaster installs no longer crash, and shutting down during a game closes the game first.
