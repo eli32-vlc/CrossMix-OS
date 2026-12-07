@@ -215,12 +215,18 @@ int disp_set(int which, int value, char *msg, size_t n)
  * default until a setting was changed. Apply them once per boot. */
 #define DISP_APPLIED "/tmp/crossmix_display_applied"
 
+static int shm_set(int key, int value, char *msg, size_t n);
+
 static void disp_apply_saved(void)
 {
     if (access(P(DISP_APPLIED), F_OK) == 0)
         return;
     char msg[160];
     int ok = 1;
+    /* The stock MainUI also switched rumble on; without it the motor and
+     * hapticd stay silent. The Rumble slider has no off position. */
+    if (shm_set(SHM_RUMBLESWITCH, 1, msg, sizeof msg) != 0)
+        fprintf(stderr, "launcher: %s\n", msg);
     for (int i = 0; i < DISP_COUNT; i++) {
         if (disp_set(i, sys.disp[i], msg, sizeof msg) != 0) {
             fprintf(stderr, "launcher: %s\n", msg);
@@ -239,7 +245,8 @@ const char *sys_path(const char *path) { return P(path); }
 /* libshmvar's block: keymon and hardwareservice read these, MainUI wrote them. */
 #define SHM_KEY 0x4e4f4d4b
 #define SHM_SIZE 80
-enum { SHM_LEDSWITCH = 8, SHM_LEDVALUE = 10, SHM_RUMBLELEVEL = 12, SHM_DIMTIME = 13, SHM_HOSTAP = 15 };
+enum { SHM_LEDSWITCH = 8, SHM_LEDVALUE = 10, SHM_RUMBLELEVEL = 12, SHM_DIMTIME = 13, SHM_HOSTAP = 15,
+       SHM_RUMBLESWITCH = 17 };
 
 static int shm_set(int key, int value, char *msg, size_t n)
 {
@@ -445,6 +452,7 @@ int pref_set(int which, int value, char *msg, size_t n)
         break;
     case PREF_RUMBLE:
         r = shm_set(SHM_RUMBLELEVEL, value, msg, n);
+        if (r == 0) r = shm_set(SHM_RUMBLESWITCH, 1, msg, n);
         if (r == 0) r = write_str("/sys/class/motor/voltage", RUMBLE_UV[value], msg, n);
         break;
     case PREF_LED_ON:

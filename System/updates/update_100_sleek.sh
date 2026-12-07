@@ -19,8 +19,7 @@ for i in "BlazeWind" "Burst! (Centered)" "Burst! (Tiles)" "Burst!" "Cozy" "Epic 
     rm -rf "$SD/Icons/$i"
 done
 rm -rf "$SD/Backgrounds"
-rm -rf "$SD/Best/Free Games Collection"
-rmdir "$SD/Best" 2>/dev/null
+rm -rf "$SD/Best"
 
 # Systems and apps that used a removed icon pack go back to the Default icons.
 for c in "$SD"/Emus/*/config.json "$SD"/Apps/*/config.json; do
