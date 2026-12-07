@@ -8,6 +8,9 @@ _A faster, flatter, Apple-style interface for CrossMix-OS on the TrimUI Smart Pr
 
 CrossMix OS Sleek is a fork of [CrossMix-OS](https://github.com/cizia64/CrossMix-OS) by Cizia. It keeps CrossMix's emulators, apps, configurations and PortMaster support, and replaces the stock TrimUI menu with a new native launcher.
 
+> [!WARNING]
+> **CrossMix OS Sleek is very experimental.** Back up your whole SD card before installing. It is provided as is, with no warranty of any kind (see the GPL-3.0 [license](LICENSE)). The authors are not responsible for data loss, corrupted saves or any damage to your device. Use it at your own risk.
+
 <p align="center">
   <a href="_assets/readme/sleek/demo.mp4"><img src="_assets/readme/sleek/demo.gif" width="80%" alt="CrossMix OS Sleek launcher demo"></a>
   <br><sub>Launcher demo, rendered on a PC from the real launcher code. <a href="_assets/readme/sleek/demo.mp4">Full 60 fps video</a></sub>
