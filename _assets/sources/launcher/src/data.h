@@ -66,6 +66,10 @@ int core_index(const Emu *e, const char *rompath);
 
 /* Uses the per-game emulator choice when there is one. */
 int launch_rom(const Emu *e, const Item *it);
+/* Seconds played, from System/etc/sleek_playtime.log. */
+long playtime_get(const char *rompath);
+/* Logs the game session that the last ROM launch started, if any. */
+void playtime_close_session(void);
 int launch_app(const Item *it);
 int scraper_get(const char *key, char *out, size_t n);
 int scraper_set(const char *key, const char *value);

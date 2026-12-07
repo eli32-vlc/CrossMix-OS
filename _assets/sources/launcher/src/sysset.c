@@ -465,6 +465,65 @@ int ssh_set_root_password(char *msg, size_t n)
     return sh_bg("echo 'root:1234' | chpasswd", msg, n);
 }
 
+/* ---- FN switch: the stock Fnkey app runs every script in /usr/trimui/scene
+ * with 1 or 0 when the switch flips (trimui_scened -> scene.sh). ---- */
+
+#define FN_APP "/usr/trimui/apps/fn_editor"
+#define FN_SCENE "/usr/trimui/scene"
+
+int fn_actions(char (*name)[48], char (*file)[64], int *on, int max)
+{
+    char *b = slurp(P(FN_APP "/scripts.json"));
+    cJSON *j = b ? cJSON_Parse(b) : NULL;
+    free(b);
+    int n = 0;
+    const cJSON *e;
+    cJSON_ArrayForEach(e, j) {
+        const cJSON *nm = cJSON_GetObjectItemCaseSensitive(e, "name");
+        const cJSON *ln = cJSON_GetObjectItemCaseSensitive(e, "launch");
+        if (n >= max)
+            break;
+        if (!cJSON_IsString(nm) || !cJSON_IsString(ln) || strchr(ln->valuestring, '/') || strchr(ln->valuestring, '\''))
+            continue;
+        snprintf(name[n], 48, "%s", nm->valuestring);
+        snprintf(file[n], 64, "%s", ln->valuestring);
+        char path[160];
+        snprintf(path, sizeof path, FN_APP "/%s", file[n]);
+        if (access(P(path), F_OK) != 0)
+            continue;
+        snprintf(path, sizeof path, FN_SCENE "/%s", file[n]);
+        on[n] = access(P(path), F_OK) == 0;
+        n++;
+    }
+    cJSON_Delete(j);
+    return n;
+}
+
+int fn_set(const char *file, int on, char *msg, size_t n)
+{
+    char src[160], dst[160], cmd[512];
+    snprintf(src, sizeof src, FN_APP "/%s", file);
+    snprintf(dst, sizeof dst, FN_SCENE "/%s", file);
+    if (!on) {
+        if (unlink(P(dst)) != 0 && errno != ENOENT) {
+            say(msg, n, "Could not turn off this action: %s", strerror(errno));
+            return -1;
+        }
+        /* Undo it now, as scene.sh would when the switch goes off. */
+        snprintf(cmd, sizeof cmd, "killall '%s' 2>/dev/null; cd " FN_APP " && ./'%s' 0", file, file);
+        return sh_bg(cmd, msg, n);
+    }
+    char *b = slurp(P(src));
+    mkdir(P(FN_SCENE), 0755);
+    int r = b ? write_atomic(P(dst), b, strlen(b)) : -1;
+    free(b);
+    if (r != 0 || chmod(P(dst), 0755) != 0) {
+        say(msg, n, "Could not turn on this action");
+        return -1;
+    }
+    return 0;
+}
+
 /* ---- hotspot: what MainUI runs for its Hotspot switch ---- */
 
 static int hostap_set(int on, char *msg, size_t n)

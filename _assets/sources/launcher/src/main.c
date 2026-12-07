@@ -40,6 +40,8 @@
 #define ART_X 832
 #define ART_W 400
 #define MAX_DEPTH 16
+#define CONT_H 112
+#define CONT_GAP 24
 
 static const Col C_BG = {0, 0, 0, 255};
 static const Col C_CARD = {28, 28, 30, 255};
@@ -98,6 +100,8 @@ static int tab = TAB_GAMES;
 static Spring pill_x, pill_w, content_a, content_x, fade;
 static Art art_cur, art_prev;
 static int exiting, dirty = 1;
+static Spring cont_pop;     /* Continue card on the Games grid: 1 = focused */
+static int sort_played;     /* game lists: most played first */
 
 /* Boot intro, played once per boot. */
 #define INTRO_FLAG "/tmp/sleek_intro_shown"
@@ -150,7 +154,7 @@ static struct {
 /* Native settings pages and the Scraper and Boot Logo apps: rows of sliders,
  * switches, choices, single-choice pickers, links to sub-pages and actions. */
 enum { R_SLIDER, R_SWITCH, R_CHOICE, R_INFO, R_PICK, R_LINK, R_ACTION };
-enum { SRC_NONE, SRC_PREF, SRC_DISP, SRC_SCRAPER };
+enum { SRC_NONE, SRC_PREF, SRC_DISP, SRC_SCRAPER, SRC_FN };
 enum { F_DISPLAY, F_SOUND, F_CONTROLS, F_TIME, F_TZ, F_HOTSPOT, F_SSH, F_ABOUT,
        F_LANG, F_SCRAPER, F_MEDIA, F_REGION, F_BOOTLOGO };
 static const char *FORM_TITLES[] = {"Display", "Sound", "Controls", "Date & Time", "Time Zone", "Hotspot",
@@ -174,6 +178,8 @@ static struct {
     Row *v;
 } fm;
 static struct { int form, focus; char arg[256]; } fstack[8];
+static char fn_name[24][48], fn_file[24][64];
+static int fn_n;
 static int fdepth;
 static void form_build(int keep);
 static void form_open(int form, Uint32 now);
@@ -221,8 +227,27 @@ static void list_follow(List *l, int vis)
     spring_set(&l->fy, (float)l->focus);
 }
 
+static int has_continue(void) { return recents.n > 0; }
+
+/* Height above the Games grid taken by the Continue card. */
+static float grid_off(const Grid *g) { return g == &g_games && has_continue() ? CONT_H + CONT_GAP : 0; }
+
 static void grid_follow(Grid *g)
 {
+    if (grid_off(g) > 0) {
+        /* Pixel scroll, kept in rows: the card shifts every row down. */
+        int row = g->focus / GRID_COLS;
+        if (g->focus < 0 || row == 0) {
+            spring_set(&g->scroll, 0);
+            return;
+        }
+        float top = grid_off(g) + (float)row * GRID_PITCH_Y, bot = top + CARD + 44;
+        float cur = g->scroll.target * GRID_PITCH_Y;
+        if (top < cur) cur = top;
+        if (bot > cur + CONTENT_H) cur = bot - CONTENT_H;
+        spring_set(&g->scroll, cur / GRID_PITCH_Y);
+        return;
+    }
     int rows_vis = CONTENT_H / GRID_PITCH_Y + (CONTENT_H % GRID_PITCH_Y >= CARD ? 1 : 0);
     int row = g->focus / GRID_COLS;
     float top = g->scroll.target;
@@ -249,6 +274,17 @@ static int grid_move(Grid *g, int dx, int dy)
 {
     if (g->n == 0)
         return 0;
+    if (grid_off(g) > 0 && (g->focus < 0 || (dy < 0 && g->focus < GRID_COLS))) {
+        int f = g->focus < 0 ? (dy > 0 ? 0 : -1) : -1;
+        if (f == g->focus)
+            return 0;
+        if (g->focus >= 0) spring_set(&g->pop[g->focus], 0);
+        if (f >= 0) spring_set(&g->pop[f], 1);
+        spring_set(&cont_pop, f < 0);
+        g->focus = f;
+        grid_follow(g);
+        return 1;
+    }
     int col = g->focus % GRID_COLS, f = g->focus;
     if (dx < 0 && col > 0) f--;
     if (dx > 0 && col < GRID_COLS - 1 && f + 1 < g->n) f++;
@@ -267,6 +303,50 @@ static int grid_move(Grid *g, int dx, int dy)
 }
 
 static int list_vis(void) { return CONTENT_H / ROW_H; }
+
+/* The Games grid starts on the Continue card when there is a last game. */
+static void games_init(void)
+{
+    grid_init(&g_games, emus.n);
+    spring_snap(&cont_pop, 0);
+    if (has_continue() && emus.n > 0) {
+        spring_snap(&g_games.pop[0], 0);
+        spring_snap(&cont_pop, 1);
+        g_games.focus = -1;
+    }
+}
+
+static void fmt_played(long s, char *b, size_t n)
+{
+    if (s < 60) snprintf(b, n, "Played under a minute");
+    else if (s < 3600) snprintf(b, n, "Played %ld min", s / 60);
+    else if (s % 3600 / 60) snprintf(b, n, "Played %ld h %ld min", s / 3600, s % 3600 / 60);
+    else snprintf(b, n, "Played %ld h", s / 3600);
+}
+
+static int item_name_cmp(const void *a, const void *b)
+{
+    const Item *x = a, *y = b;
+    if (x->is_dir != y->is_dir)
+        return y->is_dir - x->is_dir;
+    return strcasecmp(x->label, y->label);
+}
+
+static int played_cmp(const void *a, const void *b)
+{
+    const Item *x = a, *y = b;
+    if (x->is_dir != y->is_dir)
+        return y->is_dir - x->is_dir;
+    long px = x->is_dir ? 0 : playtime_get(x->path), py = y->is_dir ? 0 : playtime_get(y->path);
+    if (px != py)
+        return px < py ? 1 : -1;
+    return strcasecmp(x->label, y->label);
+}
+
+static void items_sort(ItemList *items)
+{
+    qsort(items->v, (size_t)items->n, sizeof(Item), sort_played ? played_cmp : item_name_cmp);
+}
 
 static void show_toast(const char *msg, Uint32 now)
 {
@@ -370,6 +450,8 @@ static void push_folder(const Emu *e, const char *folder, const char *title)
     lv->folder = strdup(folder);
     lv->title = strdup(title);
     roms_load(e, folder, &lv->items);
+    if (sort_played)
+        items_sort(&lv->items);
     list_init(&lv->list, lv->items.n);
     content_enter(1);
 }
@@ -518,7 +600,7 @@ static void refresh_games(Uint32 now)
         items_free(&search.index);
         search.indexed = 0;
     }
-    grid_init(&g_games, emus.n);
+    games_init();
     list_init(&l_recents, recents.n);
     list_init(&l_favs, favs.n);
     char msg[64];
@@ -588,7 +670,13 @@ static void activate(Uint32 now)
     Grid *g = cur_grid();
     if (!g || g->n == 0)
         return;
-    if (tab == TAB_GAMES) {
+    if (tab == TAB_GAMES && g->focus < 0) {
+        const Item *it = &recents.v[0];
+        if (launch_rom(emu_for_rom(&emus, it->path), it) == 0)
+            start_launch(it->label);
+        else
+            show_toast("Could not start the game", now);
+    } else if (tab == TAB_GAMES) {
         const Emu *e = &emus.v[g->focus];
         push_folder(e, e->rompath, e->label);
     } else if (is_system_tools(&apps.v[g->focus])) {
@@ -1385,6 +1473,20 @@ static void form_build(int keep)
     case F_CONTROLS:
         row_pref(R_SLIDER, ICON_JOYSTICK + 1, "Stick dead zone", PREF_DEADZONE, 5);
         row_pref(R_SLIDER, ICON_GAUGE + 1, "Stick sensitivity", PREF_SENSITIVITY, 10);
+        {
+            int on[24];
+            fn_n = fn_actions(fn_name, fn_file, on, 24);
+            for (int i = 0; i < fn_n; i++) {
+                char label[96];
+                snprintf(label, sizeof label, "FN switch: %.47s", fn_name[i]);
+                Row *r = row_add(R_SWITCH, ICON_KEYBOARD + 1, label);
+                r->src = SRC_FN;
+                r->id = i;
+                r->v = on[i];
+                r->hi = 1;
+                r->step = 1;
+            }
+        }
         break;
     case F_TIME: build_time(); break;
     case F_TZ: build_tz(); break;
@@ -1500,6 +1602,9 @@ static int row_apply(Row *r, int v)
         break;
     case SRC_DISP:
         rc = disp_set(r->id, v, sysmsg, sizeof sysmsg);
+        break;
+    case SRC_FN:
+        rc = r->id < fn_n ? fn_set(fn_file[r->id], v, sysmsg, sizeof sysmsg) : -1;
         break;
     case SRC_SCRAPER:
         snprintf(b, sizeof b, "%s", v ? "true" : "false");
@@ -1737,6 +1842,19 @@ static void handle(Button b, Uint32 now)
     case PAD_Y: toggle_favourite(now); break;
     case PAD_X: sheet_open(now); break;
     case PAD_SELECT: search_open(now); break;
+    case PAD_START:
+        if (tab == TAB_GAMES && depth > 0) {
+            Level *lv = &stack[depth - 1];
+            const char *cur = lv->items.n ? lv->items.v[lv->list.focus].path : NULL;
+            sort_played = !sort_played;
+            items_sort(&lv->items);
+            for (int i = 0; cur && i < lv->items.n; i++)
+                if (lv->items.v[i].path == cur)
+                    lv->list.focus = i;
+            list_follow(&lv->list, list_vis());
+            show_toast(sort_played ? "Sorted by most played" : "Sorted by name", now);
+        }
+        break;
     case PAD_B:
         if (tab == TAB_GAMES && depth > 0)
             pop_folder();
@@ -1801,8 +1919,17 @@ static void draw_art_panel(const Item *it)
     if (!it)
         return;
     draw_text(F_BODY_BOLD, it->label, box.x + 4, box.y + box.h + 20, CA(C_LABEL), ALIGN_LEFT, ART_W - 8);
-    if (it->sublabel)
-        draw_text(F_SMALL, it->sublabel, box.x + 4, box.y + box.h + 58, CA(C_SECOND), ALIGN_LEFT, ART_W - 8);
+    float y = box.y + box.h + 58;
+    if (it->sublabel && *it->sublabel) {
+        draw_text(F_SMALL, it->sublabel, box.x + 4, y, CA(C_SECOND), ALIGN_LEFT, ART_W - 8);
+        y += font_height(F_SMALL) + 6;
+    }
+    long played = it->is_dir || tab == TAB_SETTINGS ? 0 : playtime_get(it->path);
+    if (played > 0) {
+        char b[48];
+        fmt_played(played, b, sizeof b);
+        draw_text(F_SMALL, b, box.x + 4, y, CA(C_TER), ALIGN_LEFT, ART_W - 8);
+    }
 }
 
 static void draw_list(List *l, const ItemList *items, float w, int with_art)
@@ -1853,7 +1980,7 @@ static void draw_card(Grid *g, int i, const char *label, const char *icon, int g
     float s = 1 + 0.08f * p;
     float size = CARD * s;
     float cx = MARGIN + gx + col * pitch_x + pitch_x / 2;
-    float cy = CONTENT_Y + (row - g->scroll.x) * GRID_PITCH_Y + CARD / 2.0f;
+    float cy = CONTENT_Y + grid_off(g) + (row - g->scroll.x) * GRID_PITCH_Y + CARD / 2.0f;
     fill_rrect(cx - size / 2, cy - size / 2, size, size, 32 * s, CA(col_mix(C_CARD, C_CARD_F, clampf(p, 0, 1))));
     Col c = col_mix(C_SECOND, C_LABEL, clampf(p, 0, 1));
     ImgState st = IMG_READY;
@@ -1871,12 +1998,49 @@ static void draw_card(Grid *g, int i, const char *label, const char *icon, int g
     draw_text(F_CARD, label, cx, cy + size / 2 + 10, CA(c), ALIGN_CENTER, (int)pitch_x - 12);
 }
 
+/* Last game: box art, name, system and play time. A starts it again. */
+static void draw_continue(Grid *g)
+{
+    const Item *it = &recents.v[0];
+    float p = clampf(cont_pop.x, 0, 1);
+    float x = MARGIN + gx, y = CONTENT_Y - g->scroll.x * GRID_PITCH_Y, w = W - 2.0f * MARGIN;
+    if (y + CONT_H < CONTENT_Y - 24)
+        return;
+    fill_rrect(x, y, w, CONT_H, 24, CA(col_mix(C_CARD, C_CARD_F, p)));
+    float art = CONT_H - 24;
+    SDL_FRect box = {x + 12, y + 12, art * 1.4f, art};
+    const char *img = item_art(it);
+    ImgState st;
+    int iw = 0, ih = 0;
+    SDL_Texture *t = img ? image_get(img, &iw, &ih, &st) : NULL;
+    if (t)
+        draw_image_fit(t, iw, ih, box, ga);
+    else
+        draw_icon(ICON_GAMEPAD_2, box.x + (box.w - ICON_LG) / 2, box.y + (box.h - ICON_LG) / 2, ICON_LG, CA(C_TER));
+    float tx = box.x + box.w + 20, tw = w - (tx - x) - 140;
+    float hs = (float)font_height(F_SMALL), hb = (float)font_height(F_BODY_BOLD);
+    float ty = y + (CONT_H - hs * 2 - hb - 8) / 2;
+    draw_text(F_SMALL, "Continue", tx, ty, CA(C_SECOND), ALIGN_LEFT, (int)tw);
+    draw_text(F_BODY_BOLD, it->label, tx, ty + hs + 4, CA(C_LABEL), ALIGN_LEFT, (int)tw);
+    char sub[160], played[48] = "";
+    long secs = playtime_get(it->path);
+    if (secs > 0)
+        fmt_played(secs, played, sizeof played);
+    snprintf(sub, sizeof sub, "%s%s%s", it->sublabel ? it->sublabel : "",
+             it->sublabel && *played ? "  ·  " : "", played);
+    draw_text(F_SMALL, sub, tx, ty + hs + hb + 8, CA(C_TER), ALIGN_LEFT, (int)tw);
+    Col c = col_mix(C_SECOND, C_LABEL, p);
+    draw_icon(ICON_CHEVRON_RIGHT, x + w - 24 - ICON_SM, y + (CONT_H - ICON_SM) / 2.0f, ICON_SM, CA(c));
+}
+
 static void draw_grid(Grid *g, int games)
 {
     SDL_Rect clip = {0, CONTENT_Y - 24, W, CONTENT_H + 40};
     SDL_RenderSetClipRect(R, &clip);
+    if (games && has_continue())
+        draw_continue(g);
     int first = (int)g->scroll.x * GRID_COLS;
-    int last = first + (CONTENT_H / GRID_PITCH_Y + 2) * GRID_COLS;
+    int last = first + (CONTENT_H / GRID_PITCH_Y + 3) * GRID_COLS;
     for (int pass = 0; pass < 2; pass++)
         for (int i = first; i < g->n && i < last; i++) {
             /* The focused card is drawn last so its larger size overlaps neighbours. */
@@ -2384,7 +2548,8 @@ static void render_main(void)
     draw_text(F_TITLE, title, MARGIN + gx, 96, CA(C_LABEL), ALIGN_LEFT, 900);
     char sub[48] = "";
     if ((tab == TAB_GAMES && depth > 0) || in_tools)
-        snprintf(sub, sizeof sub, "%d %s", items->n, items->n == 1 ? "item" : "items");
+        snprintf(sub, sizeof sub, "%d %s%s", items->n, items->n == 1 ? "item" : "items",
+                 tab == TAB_GAMES && sort_played ? "  ·  Most played" : "");
     else if (tab == TAB_GAMES)
         snprintf(sub, sizeof sub, "%d %s", emus.n, emus.n == 1 ? "system" : "systems");
     draw_text(F_SMALL, sub, W - MARGIN + gx, 114, CA(C_SECOND), ALIGN_RIGHT, 0);
@@ -2401,6 +2566,8 @@ static void render_main(void)
         }
         if ((tab == TAB_GAMES && depth > 0) || in_tools)
             draw_hint(&hx, "B", "Back");
+        if (tab == TAB_GAMES && depth > 0)
+            draw_hint(&hx, "START", "Sort");
         rom_hints(&hx);
         if (items->n > 0)
             draw_hint(&hx, "A", items->v[l->focus].is_dir || (tab == TAB_SETTINGS && !in_tools) ? "Open"
@@ -2411,7 +2578,7 @@ static void render_main(void)
             draw_empty(tab == TAB_GAMES ? "No games found in Roms" : "No apps found");
         else {
             draw_grid(g, tab == TAB_GAMES);
-            draw_hint(&hx, "A", "Open");
+            draw_hint(&hx, "A", g->focus < 0 ? "Continue" : "Open");
         }
     }
     if (tab != TAB_SETTINGS)
@@ -2556,6 +2723,7 @@ static int step_all(float dt)
             STEP(&lists[i]->fy, SPRING_MOVE);
             STEP(&lists[i]->scroll, SPRING_MOVE);
         }
+    STEP(&cont_pop, SPRING_POP);
     Grid *grids[] = {&g_games, &g_apps};
     for (int k = 0; k < 2; k++) {
         STEP(&grids[k]->scroll, SPRING_MOVE);
@@ -2626,9 +2794,11 @@ int main(int argc, char **argv)
     }
     for (int i = 1; i < argc; i++)
         if (!strcmp(argv[i], "--intro")) intro_on = 1;
+    playtime_close_session();
 #else
     (void)argc;
     (void)argv;
+    playtime_close_session();
     if (resume_pending())
         return 0;
     if (access(INTRO_FLAG, F_OK) != 0) {
@@ -2682,7 +2852,7 @@ int main(int argc, char **argv)
     list_init(&l_recents, recents.n);
     list_init(&l_favs, favs.n);
     list_init(&l_settings, settings.n);
-    grid_init(&g_games, emus.n);
+    games_init();
     grid_init(&g_apps, apps.n);
     tools_restore();
 

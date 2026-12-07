@@ -13,6 +13,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #define SDCARD "/mnt/SDCARD"
@@ -573,7 +574,88 @@ static int write_atomic(const char *path, const char *data, size_t len)
     return 0;
 }
 
-static int write_cmd(const char *dir, const char *launch, const char *arg, const char *core)
+/* ---------- play time ---------- */
+
+#define PLAYTIME_LOG "System/etc/sleek_playtime.log"
+#define PLAY_MAX (24 * 3600)
+
+static const char *session_file(void)
+{
+    const char *e = getenv("LAUNCHER_SESSION");
+    return e && *e ? e : "/tmp/sleek_session";
+}
+
+static cJSON *play;     /* device ROM path -> seconds */
+
+static void play_add(const char *drom, double secs)
+{
+    cJSON *v = cJSON_GetObjectItemCaseSensitive(play, drom);
+    if (cJSON_IsNumber(v))
+        cJSON_SetNumberValue(v, v->valuedouble + secs);
+    else
+        cJSON_AddNumberToObject(play, drom, secs);
+}
+
+static void play_load(void)
+{
+    if (play)
+        return;
+    play = cJSON_CreateObject();
+    char *path = join(sd_root(), PLAYTIME_LOG);
+    char *buf = read_file(path, NULL);
+    free(path);
+    if (!buf)
+        return;
+    char *save = NULL;
+    /* One session per line: start<TAB>end<TAB>device ROM path. */
+    for (char *line = strtok_r(buf, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        char *t1 = strchr(line, '\t'), *t2 = t1 ? strchr(t1 + 1, '\t') : NULL;
+        if (!t2 || !t2[1])
+            continue;
+        long a = strtol(line, NULL, 10), b = strtol(t1 + 1, NULL, 10);
+        if (b > a && b - a <= PLAY_MAX)
+            play_add(t2 + 1, (double)(b - a));
+    }
+    free(buf);
+}
+
+long playtime_get(const char *rompath)
+{
+    play_load();
+    char *d = on_device(rompath);
+    cJSON *v = cJSON_GetObjectItemCaseSensitive(play, d);
+    free(d);
+    return cJSON_IsNumber(v) ? (long)v->valuedouble : 0;
+}
+
+void playtime_close_session(void)
+{
+    char *buf = read_file(session_file(), NULL);
+    if (!buf)
+        return;
+    unlink(session_file());
+    char *tab = strchr(buf, '\t');
+    char *nl = tab ? strchr(tab, '\n') : NULL;
+    if (nl)
+        *nl = 0;
+    long start = strtol(buf, NULL, 10), end = (long)time(NULL);
+    if (tab && tab[1] && start > 0 && end > start && end - start <= PLAY_MAX) {
+        char *path = join(sd_root(), PLAYTIME_LOG);
+        FILE *f = fopen(path, "a");
+        if (f) {
+            fprintf(f, "%ld\t%ld\t%s\n", start, end, tab + 1);
+            fclose(f);
+        } else {
+            fprintf(stderr, "launcher: cannot write %s: %s\n", path, strerror(errno));
+        }
+        free(path);
+        if (play)
+            play_add(tab + 1, (double)(end - start));
+    }
+    free(buf);
+}
+
+static int write_cmd(const char *dir, const char *launch, const char *arg, const char *core, int track)
 {
     char *buf = NULL;
     size_t len = 0;
@@ -587,6 +669,16 @@ static int write_cmd(const char *dir, const char *launch, const char *arg, const
         put_quoted(f, mark);
         fputs(" >>/tmp/log/messages\n", f);
         free(mark);
+    }
+    if (track && arg) {
+        /* The next launcher start turns this into a play-time entry. */
+        char *darg = on_device(arg);
+        fputs("printf '%s\\t%s\\n' \"$(date +%s)\" ", f);
+        put_quoted(f, darg);
+        fputs(" >", f);
+        put_quoted(f, session_file());
+        fputc('\n', f);
+        free(darg);
     }
     fputs("cd ", f);
     put_quoted(f, ddir);
@@ -763,14 +855,14 @@ static int launch_with(const Item *it, const Item *recent, const char *core)
     char *slash = strrchr(dir, '/');
     if (slash)
         *slash = 0;
-    int r = write_cmd(dir, it->launch, it->path, core);
+    int r = write_cmd(dir, it->launch, it->path, core, 1);
     free(dir);
     if (r == 0)
         recents_add(recent);
     return r;
 }
 
-int launch_app(const Item *it) { return write_cmd(it->path, it->launch, NULL, NULL); }
+int launch_app(const Item *it) { return write_cmd(it->path, it->launch, NULL, NULL, 0); }
 
 /* ---------- System Tools ---------- */
 
@@ -908,7 +1000,7 @@ int launch_tool(const char *script, const char *arg)
     char *s = strrchr(dir, '/');
     if (s)
         *s = 0;
-    int r = write_cmd(dir, script, arg, NULL);
+    int r = write_cmd(dir, script, arg, NULL, 0);
     free(dir);
     return r;
 }
