@@ -7,8 +7,12 @@ controlfolder="/mnt/SDCARD/Apps/PortMaster/PortMaster"
 directory="mnt/SDCARD/Data"
 
 source /mnt/SDCARD/System/etc/ex_config
-# Ports expect stock TrimUI libraries; System/lib's gl4es libEGL/libGL crash Xwayland.
-export LD_LIBRARY_PATH="/usr/trimui/lib:/usr/lib:$LD_LIBRARY_PATH"
+# Ports must get the GPU driver's EGL/GLES, not System/lib's gl4es (it crashes Xwayland).
+mkdir -p /tmp/stock_gl
+for lib in libEGL.so libEGL.so.1 libGLESv2.so libGLESv2.so.2 libGLES_CM.so libGLES_CM.so.1; do
+  [ -e "/usr/lib/$lib" ] && ln -sf "/usr/lib/$lib" "/tmp/stock_gl/$lib"
+done
+export LD_LIBRARY_PATH="/tmp/stock_gl:$LD_LIBRARY_PATH"
 
 PM_SCRIPTNAME="$(basename "${PM_SCRIPTNAME:-$0}")"
 PM_PORTNAME="${PM_SCRIPTNAME%.sh}"
