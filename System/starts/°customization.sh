@@ -214,6 +214,11 @@ sleek_sync /mnt/SDCARD/System/usr/trimui/bin/kill_apps.sh /usr/trimui/bin/kill_a
 (cd /mnt/SDCARD/System/usr/trimui/res/osd && find . -type f) | while read -r f; do
     sleek_sync "/mnt/SDCARD/System/usr/trimui/res/osd/$f" "/usr/trimui/osd/$f"
 done
+for f in /mnt/SDCARD/System/usr/trimui/osd/*.png; do
+    sleek_sync "$f" "/usr/trimui/osd/${f##*/}"
+done
+# Firmware boot splash (green "LOADING"): plain black, the launcher intro follows.
+sleek_sync /mnt/SDCARD/trimui/res/crossmix-os/splash.png /etc/splash.png
 for f in "/mnt/SDCARD/Themes/CrossMix - OS/skin/"*.png; do
     [ "${f##*/}" = bg.png ] || sleek_sync "$f" "/usr/trimui/res/skin/${f##*/}"
 done
