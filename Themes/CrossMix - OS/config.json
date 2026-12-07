@@ -1,8 +1,8 @@
 {
-    "name":"CrossMix - OS",
+    "name":"Sleek",
     "preview":"preview.png", 
     "font":"wqy-microhei.ttf",
-    "fontascii":"wqy-microhei.ttf",
+    "fontascii":"Inter-SemiBold.ttf",
     "fontsize":{
         "nav_font1":24,
         "nav_font2":24,

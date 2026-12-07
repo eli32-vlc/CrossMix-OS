@@ -132,31 +132,8 @@ vibrate_short &
 
 # Prepare shutdown screen
 log_message "Preparing shutdown screen"
-Current_Theme=""
-if command -v systemval >/dev/null 2>&1; then
-    Current_Theme=$(/usr/trimui/bin/systemval theme 2>/dev/null)
-fi
-
-Shutdown_Screen=""
-Shutdown_Text="Shutting down..."
-
-if [ -n "$Current_Theme" ] && [ -f "$Current_Theme/skin/shutdown.png" ]; then
-    Shutdown_Screen="$Current_Theme/skin/shutdown.png"
-    Shutdown_Text=" "
-    log_message "Using theme shutdown screen"
-    elif [ -f "$TRIMUI_DIR/res/crossmix-os/shutdown.png" ]; then
-    Shutdown_Screen="$TRIMUI_DIR/res/crossmix-os/shutdown.png"
-    Shutdown_Text=" "
-    log_message "Using default shutdown screen"
-    elif [ -n "$Current_Theme" ] && [ -f "$Current_Theme/skin/bg.png" ]; then
-    Shutdown_Screen="$Current_Theme/skin/bg.png"
-    log_message "Using theme background"
-    elif [ -f "$TRIMUI_DIR/res/crossmix-os/bg-info.png" ]; then
-    Shutdown_Screen="$TRIMUI_DIR/res/crossmix-os/bg-info.png"
-    log_message "Using default background"
-else
-    log_message "Warning: No shutdown screen found"
-fi
+Shutdown_Screen="$TRIMUI_DIR/res/crossmix-os/shutdown.png"
+Shutdown_Text=" "
 
 # Display shutdown screen
 
