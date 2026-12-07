@@ -578,7 +578,7 @@ static void activate(Uint32 now)
             else show_toast("Could not open this", now);
         } else if (it->is_dir) {
             push_folder(stack[depth - 1].emu, it->path, it->label);
-        } else if (launch_rom(it) == 0) {
+        } else if (launch_rom(emu_for_rom(&emus, it->path), it) == 0) {
             start_launch(it->label);
         } else {
             show_toast("Could not start the game", now);
@@ -663,18 +663,12 @@ static void sheet_open(Uint32 now)
     items_free(&sheet.opts);
     sheet.item = *it;
     sheet.emu = e;
-    const char *chosen = core_get(it->path);
-    char *own = chosen ? sd_path(chosen) : NULL;
-    sheet.current = 0;
+    sheet.current = core_index(e, it->path) + 1;
     sheet.opts.cap = e->ncores + 1;
     sheet.opts.v = calloc((size_t)sheet.opts.cap, sizeof(Item));
     sheet.opts.v[sheet.opts.n++].label = strdup("Default");
-    for (int i = 0; i < e->ncores; i++) {
-        if (own && !strcmp(own, e->core_launch[i]))
-            sheet.current = i + 1;
+    for (int i = 0; i < e->ncores; i++)
         sheet.opts.v[sheet.opts.n++].label = strdup(e->core_name[i]);
-    }
-    free(own);
     list_init(&sheet.list, sheet.opts.n);
     sheet.list.focus = sheet.current;
     spring_snap(&sheet.list.fy, (float)sheet.current);
@@ -696,11 +690,11 @@ static void sheet_handle(Button b, Uint32 now)
     case PAD_B: case PAD_X: sheet_close(); break;
     case PAD_A: {
         int i = sheet.list.focus;
-        if (core_set(sheet.item.path, i == 0 ? NULL : sheet.emu->core_launch[i - 1]) != 0) {
+        if (core_set(sheet.item.path, i == 0 ? NULL : sheet.emu->core_name[i - 1]) != 0) {
             show_toast("Could not save the emulator choice", now);
             break;
         }
-        if (launch_rom(&sheet.item) == 0)
+        if (launch_rom(sheet.emu, &sheet.item) == 0)
             start_launch(sheet.item.label);
         else
             show_toast("Could not start the game", now);
@@ -867,7 +861,7 @@ static void search_handle(Button b, Uint32 now)
         case PAD_Y: toggle_favourite(now); break;
         case PAD_X: sheet_open(now); break;
         case PAD_A:
-            if (launch_rom(&search.res.v[search.list.focus]) == 0) start_launch(search.res.v[search.list.focus].label);
+            if (launch_rom(emu_for_rom(&emus, search.res.v[search.list.focus].path), &search.res.v[search.list.focus]) == 0) start_launch(search.res.v[search.list.focus].label);
             else show_toast("Could not start the game", now);
             break;
         default: break;

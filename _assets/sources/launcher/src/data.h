@@ -58,12 +58,14 @@ void roms_index(const EmuList *emus, ItemList *out);
 /* favourite2.json: 1 when added, 0 when removed, -1 on error. */
 int favourite_toggle(const Item *it);
 
-/* Per-game emulator choice (System/etc/launcher_cores.json). NULL = default. */
+/* Per-game emulator choice (System/etc/launcher_cores.json), stored by launchlist name. NULL = default. */
 const char *core_get(const char *rompath);
-int core_set(const char *rompath, const char *launch);
+int core_set(const char *rompath, const char *name);
+/* Index into e->core_name of the game's choice, -1 = default. */
+int core_index(const Emu *e, const char *rompath);
 
 /* Uses the per-game emulator choice when there is one. */
-int launch_rom(const Item *it);
+int launch_rom(const Emu *e, const Item *it);
 int launch_app(const Item *it);
 int scraper_get(const char *key, char *out, size_t n);
 int scraper_set(const char *key, const char *value);

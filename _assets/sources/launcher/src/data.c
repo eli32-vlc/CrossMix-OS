@@ -573,13 +573,22 @@ static int write_atomic(const char *path, const char *data, size_t len)
     return 0;
 }
 
-static int write_cmd(const char *dir, const char *launch, const char *arg)
+static int write_cmd(const char *dir, const char *launch, const char *arg, const char *core)
 {
     char *buf = NULL;
     size_t len = 0;
     FILE *f = open_memstream(&buf, &len);
     char *ddir = on_device(dir), *dlaunch = on_device(launch);
-    fputs("#!/bin/sh\ncd ", f);
+    fputs("#!/bin/sh\n", f);
+    if (core) {
+        /* CrossMix launch scripts read the chosen launchlist entry (e.g. "Perf.") from this log line. */
+        char *mark = strfmt("load_launcher.sh : %s dowork 0x", core);
+        fputs("mkdir -p /tmp/log\necho ", f);
+        put_quoted(f, mark);
+        fputs(" >>/tmp/log/messages\n", f);
+        free(mark);
+    }
+    fputs("cd ", f);
     put_quoted(f, ddir);
     fputs("\nchmod a+x ", f);
     put_quoted(f, dlaunch);
@@ -639,7 +648,7 @@ static void recents_add(const Item *it)
     free(buf); free(line); free(old); free(path); free(drom); free(dlaunch); free(dimg);
 }
 
-static int launch_with(const Item *it, const Item *recent);
+static int launch_with(const Item *it, const Item *recent, const char *core);
 
 int favourite_toggle(const Item *it)
 {
@@ -707,16 +716,31 @@ const char *core_get(const char *rompath)
     return v;
 }
 
-int core_set(const char *rompath, const char *launch)
+int core_index(const Emu *e, const char *rompath)
+{
+    const char *v = core_get(rompath);
+    if (!e || !v)
+        return -1;
+    for (int i = 0; i < e->ncores; i++)
+        if (!strcmp(v, e->core_name[i]))
+            return i;
+    /* Older launcher versions stored the script path. */
+    char *own = sd_path(v);
+    int r = -1;
+    for (int i = 0; own && r < 0 && i < e->ncores; i++)
+        if (!strcmp(own, e->core_launch[i]))
+            r = i;
+    free(own);
+    return r;
+}
+
+int core_set(const char *rompath, const char *name)
 {
     core_get(rompath);
     char *drom = on_device(rompath);
     cJSON_DeleteItemFromObjectCaseSensitive(cores, drom);
-    if (launch) {
-        char *dl = on_device(launch);
-        cJSON_AddStringToObject(cores, drom, dl);
-        free(dl);
-    }
+    if (name)
+        cJSON_AddStringToObject(cores, drom, name);
     free(drom);
     char *text = cJSON_Print(cores);
     int r = write_atomic(cores_file(), text, strlen(text));
@@ -724,32 +748,29 @@ int core_set(const char *rompath, const char *launch)
     return r;
 }
 
-int launch_rom(const Item *it)
+int launch_rom(const Emu *e, const Item *it)
 {
-    const char *chosen = core_get(it->path);
-    char *own = chosen ? sd_path(chosen) : NULL;
+    int i = core_index(e, it->path);
     Item use = *it;
-    if (own)
-        use.launch = own;
-    int r = launch_with(&use, it);
-    free(own);
-    return r;
+    if (i >= 0)
+        use.launch = e->core_launch[i];
+    return launch_with(&use, it, i >= 0 ? e->core_name[i] : NULL);
 }
 
-static int launch_with(const Item *it, const Item *recent)
+static int launch_with(const Item *it, const Item *recent, const char *core)
 {
     char *dir = strdup(it->launch);
     char *slash = strrchr(dir, '/');
     if (slash)
         *slash = 0;
-    int r = write_cmd(dir, it->launch, it->path);
+    int r = write_cmd(dir, it->launch, it->path, core);
     free(dir);
     if (r == 0)
         recents_add(recent);
     return r;
 }
 
-int launch_app(const Item *it) { return write_cmd(it->path, it->launch, NULL); }
+int launch_app(const Item *it) { return write_cmd(it->path, it->launch, NULL, NULL); }
 
 /* ---------- System Tools ---------- */
 
@@ -887,7 +908,7 @@ int launch_tool(const char *script, const char *arg)
     char *s = strrchr(dir, '/');
     if (s)
         *s = 0;
-    int r = write_cmd(dir, script, arg);
+    int r = write_cmd(dir, script, arg, NULL);
     free(dir);
     return r;
 }
