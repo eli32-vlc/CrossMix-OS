@@ -17,6 +17,11 @@ CrossMix OS Sleek is a fork of [CrossMix-OS](https://github.com/cizia64/CrossMix
 </p>
 
 <p align="center">
+  <img src="_assets/readme/sleek/device.jpg" width="80%" alt="CrossMix OS Sleek on a TrimUI Smart Pro">
+  <br><sub>Running on a TrimUI Smart Pro, tested on device.</sub>
+</p>
+
+<p align="center">
   <img src="_assets/readme/sleek/games.png" width="49%"> <img src="_assets/readme/sleek/game.png" width="49%">
   <img src="_assets/readme/sleek/settings.png" width="49%"> <img src="_assets/readme/sleek/display.png" width="49%">
   <img src="_assets/readme/sleek/apps.png" width="49%"> <img src="_assets/readme/sleek/terminal.png" width="49%">
