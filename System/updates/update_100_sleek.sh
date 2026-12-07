@@ -18,11 +18,26 @@ for i in "BlazeWind" "Burst! (Centered)" "Burst! (Tiles)" "Burst!" "Cozy" "Epic 
     "Fallout - Pipboy" "Greys-Dark" "Pokedex (Flow)" "Pokedex (Grid)" "Windows95" "XMB Automatic"; do
     rm -rf "$SD/Icons/$i"
 done
-for b in "Burst!" "Default" "Epic Noir" "No Backgrounds" "Tronkyfran" "Windows95"; do
-    rm -rf "$SD/Backgrounds/$b"
-done
+rm -rf "$SD/Backgrounds"
 rm -rf "$SD/Best/Free Games Collection"
-rmdir "$SD/Backgrounds" "$SD/Best" 2>/dev/null
+rmdir "$SD/Best" 2>/dev/null
+
+# Systems and apps that used a removed icon pack go back to the Default icons.
+for c in "$SD"/Emus/*/config.json "$SD"/Apps/*/config.json; do
+    [ -f "$c" ] || continue
+    p=$(sed -n 's/.*"icon"[[:space:]]*:[[:space:]]*"\(\/mnt\/SDCARD\/Icons\/[^"]*\)".*/\1/p' "$c" | head -n 1)
+    [ -n "$p" ] || continue
+    [ -f "$SD${p#/mnt/SDCARD}" ] && continue
+    d=$(dirname "$c")
+    n=$(basename "$d")
+    kind=$(basename "$(dirname "$d")")
+    icon="/mnt/SDCARD/Icons/Default/$kind/$n.png"
+    if [ ! -f "$SD/Icons/Default/$kind/$n.png" ]; then
+        [ "$kind" = Apps ] && [ -f "$d/icon.png" ] || continue
+        icon="/mnt/SDCARD/Apps/$n/icon.png"
+    fi
+    sed -i "s#\"$p\"#\"$icon\"#" "$c"
+done
 
 rm -rf "$SD/Apps/OTA-update" "$SD/Apps/user_guide"
 for f in themepack_apply.sh crossmix_update.sh ota_update.sh update_ota_release.sh update_notification.sh; do
@@ -48,10 +63,12 @@ if [ -x /usr/trimui/bin/systemval ]; then
 fi
 
 json="$SD/System/etc/crossmix.json"
-if [ -f "$json" ] && [ -x "$SD/System/bin/jq" ] && "$SD/System/bin/jq" '. += {"CHECK UPDATE": 0} | .HAPTICS //= 1' "$json" >/tmp/sleek_cfg.json; then
+if [ -f "$json" ] && [ -x "$SD/System/bin/jq" ] && "$SD/System/bin/jq" '. += {"CHECK UPDATE": 0, "THEME PACK": "CrossMix - OS", "EMULATOR ICONS": "Default", "APP ICONS": "Default", "ICONS": "Default", "BACKGROUNDS": "Default"} | .HAPTICS //= 1' "$json" >/tmp/sleek_cfg.json; then
     mv /tmp/sleek_cfg.json "$json"
 elif [ -f "$json" ]; then
-    sed -i 's/"CHECK UPDATE": *1/"CHECK UPDATE": 0/' "$json"
+    sed -i -e 's/"CHECK UPDATE": *1/"CHECK UPDATE": 0/' \
+        -e 's/"\(EMULATOR ICONS\|APP ICONS\|ICONS\|BACKGROUNDS\)": *"[^"]*"/"\1": "Default"/' \
+        -e 's/"THEME PACK": *"[^"]*"/"THEME PACK": "CrossMix - OS"/' "$json"
 fi
 
 sync
