@@ -7,6 +7,8 @@ controlfolder="/mnt/SDCARD/Apps/PortMaster/PortMaster"
 directory="mnt/SDCARD/Data"
 
 source /mnt/SDCARD/System/etc/ex_config
+# Ports expect stock TrimUI libraries; System/lib's gl4es libEGL/libGL crash Xwayland.
+export LD_LIBRARY_PATH="/usr/trimui/lib:/usr/lib:$LD_LIBRARY_PATH"
 
 PM_SCRIPTNAME="$(basename "${PM_SCRIPTNAME:-$0}")"
 PM_PORTNAME="${PM_SCRIPTNAME%.sh}"

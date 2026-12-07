@@ -46,6 +46,5 @@ sync
 
 ######################################################
 
-# System/lib carries gl4es libEGL/libGL, which crash Xwayland and Godot; ports bring their own libs.
-export LD_LIBRARY_PATH=/usr/trimui/lib
+export LD_LIBRARY_PATH="/mnt/SDCARD/System/lib:$LD_LIBRARY_PATH"
 /bin/bash "$@"
