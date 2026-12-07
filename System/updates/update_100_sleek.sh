@@ -40,6 +40,7 @@ for base in "$MENU" "$MENU/Imgs" "$MENU/Imgs_CrossMix - Refreshed"; do
     done
 done
 rm -f "$MENU"/Menu_cache*.db
+find "$SD/Apps/PortMaster/PortMaster/themes" -name "*Zone.Identifier" -exec rm -f {} \; 2>/dev/null
 
 if [ -x /usr/trimui/bin/systemval ]; then
     theme=$(/usr/trimui/bin/systemval theme 2>/dev/null)
