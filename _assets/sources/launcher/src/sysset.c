@@ -215,6 +215,7 @@ int disp_set(int which, int value, char *msg, size_t n)
  * default until a setting was changed. Apply them once per boot. */
 #define DISP_APPLIED "/tmp/crossmix_display_applied"
 
+enum { SHM_RUMBLESWITCH = 17 };
 static int shm_set(int key, int value, char *msg, size_t n);
 
 static void disp_apply_saved(void)
@@ -245,8 +246,7 @@ const char *sys_path(const char *path) { return P(path); }
 /* libshmvar's block: keymon and hardwareservice read these, MainUI wrote them. */
 #define SHM_KEY 0x4e4f4d4b
 #define SHM_SIZE 80
-enum { SHM_LEDSWITCH = 8, SHM_LEDVALUE = 10, SHM_RUMBLELEVEL = 12, SHM_DIMTIME = 13, SHM_HOSTAP = 15,
-       SHM_RUMBLESWITCH = 17 };
+enum { SHM_LEDSWITCH = 8, SHM_LEDVALUE = 10, SHM_RUMBLELEVEL = 12, SHM_DIMTIME = 13, SHM_HOSTAP = 15 };
 
 static int shm_set(int key, int value, char *msg, size_t n)
 {
