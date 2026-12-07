@@ -584,6 +584,11 @@ int sys_about(char (*label)[32], char (*value)[96], int max)
     read_line(p, a, sizeof a);
     free(p);
     ROW("CrossMix", "%s", a[0] ? a : "Unknown");
+    p = sd_file("System/usr/trimui/sleek-version.txt");
+    read_line(p, a, sizeof a);
+    free(p);
+    if (a[0])
+        ROW("Sleek", "%s", a);
     long cores = 0;
     FILE *f = fopen(P("/proc/cpuinfo"), "r");
     char line[256];

@@ -1,0 +1,6 @@
+# Build output
+_assets/sources/*/build/
+*.o
+__pycache__/
+*.pyc
+.DS_Store

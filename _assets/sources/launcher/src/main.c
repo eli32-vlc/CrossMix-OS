@@ -1,4 +1,4 @@
-/* CrossMix launcher: an animated replacement for the TrimUI MainUI menu.
+/* CrossMix OS Sleek launcher: an animated replacement for the TrimUI MainUI menu.
  *
  * runtrimui.sh runs /mnt/SDCARD/trimui/app/MainUI (this program) on every
  * pass of its loop. When the launcher is enabled it shows the menu, writes
@@ -2598,7 +2598,7 @@ int main(int argc, char **argv)
 #else
     Uint32 wflags = SDL_WINDOW_FULLSCREEN;
 #endif
-    SDL_Window *win = SDL_CreateWindow("CrossMix", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, W, H, wflags);
+    SDL_Window *win = SDL_CreateWindow("CrossMix OS Sleek", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, W, H, wflags);
     R = win ? SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC) : NULL;
     if (!R) {
         fprintf(stderr, "launcher: no renderer: %s\n", SDL_GetError());

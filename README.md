@@ -1,47 +1,54 @@
 <div align="center">
-    <img src="_assets/readme/TSP-Logo.png">
-    
-_Get the best from your TrimUI Smart Pro_  
+
+# CrossMix OS Sleek
+
+_A faster, flatter, Apple-style interface for CrossMix-OS on the TrimUI Smart Pro_
+
 </div>
 
+CrossMix OS Sleek is a fork of [CrossMix-OS](https://github.com/cizia64/CrossMix-OS) by Cizia. It keeps CrossMix's emulators, apps, configurations and PortMaster support, and replaces the stock TrimUI menu with a new native launcher.
 
-<div align="center">
-  <a href="https://github.com/cizia64/CrossMix-OS/releases/latest">
-    <img src="_assets/readme/download.png" alt="Download" style="width: 300px;">
-  </a>
-</div>
+<p align="center">
+  <img src="_assets/readme/sleek/games.png" width="49%"> <img src="_assets/readme/sleek/game.png" width="49%">
+  <img src="_assets/readme/sleek/settings.png" width="49%"> <img src="_assets/readme/sleek/display.png" width="49%">
+  <img src="_assets/readme/sleek/apps.png" width="49%"> <img src="_assets/readme/sleek/terminal.png" width="49%">
+</p>
 
-&nbsp;<br/>
+## What Sleek changes
 
+- **New launcher:** Games, Recents, Favorites, Apps and Settings tabs with animated focus, Inter type, Lucide icons and menu haptics. The left stick navigates like the D-pad.
+- **Native settings:** Wi-Fi, Bluetooth, Display, Sound, Controls (stick dead zone and sensitivity), Themes, Language, Date & Time, Hotspot, SSH and About, all without the stock menu.
+- **Native apps:** System Tools, Scraper, Boot Logo and a new Terminal with an on-screen keyboard.
+- **Flat screens:** plain loading, shutdown and restart screens for every theme.
+- **Port fixes:** Weston and Godot ports (such as Stacktris) start, PortMaster installs no longer crash, and shutting down during a game closes the game first.
+- **Button fixes:** A/B prompts match the buttons, and the power button and brightness work at boot.
 
+## Device support
 
-<p>&nbsp;</p>
+Sleek is built for the **TrimUI Smart Pro** (1280×720) on firmware 1.1.1. It has not been tested on the TrimUI Brick.
+
+## Installing
+
+1. Install [CrossMix-OS 1.3.0](https://github.com/cizia64/CrossMix-OS/releases) on your SD card and boot it once.
+2. Download `CrossMix-OS-Sleek-<version>.zip` from this repository's [Releases](../../releases).
+3. Unzip it to the root of the SD card and let it overwrite files. Your ROMs, saves, BIOS and settings are not in the package, so they stay as they are.
+4. Boot the device.
+
+Updating CrossMix-OS through its built-in updater replaces Sleek's files; install Sleek again afterwards.
+
+## Getting the stock menu back
+
+Delete `trimui/app/MainUI` from the SD card. The device then starts the stock TrimUI menu.
+
+## Building
+
+The launcher, Terminal and haptics daemon are in `_assets/sources/`. Each folder has a Makefile that cross-compiles for aarch64 with the TrimUI SDK.
+
+## Credits
+
+CrossMix-OS is by [Cizia](https://github.com/cizia64) and its contributors; everything below this section is CrossMix-OS's original documentation. Sleek uses [Inter](https://rsms.me/inter/) (SIL Open Font License) and [Lucide](https://lucide.dev) icons (ISC License). Like CrossMix-OS, Sleek is licensed under the GPL-3.0.
 
 ![bar](https://github.com/user-attachments/assets/730a4dd6-5f33-4274-9959-b188f3013142)
-
-<p>&nbsp;</p>
-
-<p align="center"><img src="https://github.com/user-attachments/assets/2339e8fd-cdac-4d2b-938b-edae23facb82" width="200"></p>
-
-&nbsp;<br/>
-
-
-# Introduction
-
-CrossMix-OS, the OS which elevates your TrimUI Smart Pro to new heights. 
-
-CrossMix-OS uses TrimUI Stock user interface with refined configurations, new features, new emulators and new apps. There are so many differences that CrossMix can be considered an dédicated OS in its own right.
-
-Designed with the community in mind, CrossMix-OS caters to developers and creators alike. It supports a wide range of customizations, including themes, icon packs, background packs, templates for "Best" collections, and automatic overlay configurations.
-
-As a completely free and open-source platform, CrossMix-OS invites you to explore, contribute, and customize to your heart's content.
-
-&nbsp;<br/>&nbsp;<br/>
-
-
-![bar](https://github.com/user-attachments/assets/730a4dd6-5f33-4274-9959-b188f3013142)
-
-&nbsp;<br/>
 
 # Getting Started
 
