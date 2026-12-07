@@ -50,6 +50,8 @@ fi
 json="$SD/System/etc/crossmix.json"
 if [ -f "$json" ] && [ -x "$SD/System/bin/jq" ] && "$SD/System/bin/jq" '. += {"CHECK UPDATE": 0} | .HAPTICS //= 1' "$json" >/tmp/sleek_cfg.json; then
     mv /tmp/sleek_cfg.json "$json"
+elif [ -f "$json" ]; then
+    sed -i 's/"CHECK UPDATE": *1/"CHECK UPDATE": 0/' "$json"
 fi
 
 sync
