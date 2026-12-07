@@ -173,6 +173,8 @@ stop_display_servers() {
     killall -9 weston Xwayland 2>/dev/null
 }
 stop_display_servers
+# Clear the frame the port launcher left underneath the game.
+cat /dev/zero >/dev/fb0 2>/dev/null
 
 # Play shutdown sound
 if [ -n "$Shutdown_Screen" ] && check_executable "$SCRIPTS_DIR/infoscreen.sh"; then
