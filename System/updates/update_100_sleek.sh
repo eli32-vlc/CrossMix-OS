@@ -12,6 +12,7 @@ echo "Running $0"
 for t in "BlazeWind" "Burst!" "Chilltro" "Cozy" "Epic Noir" "Fallout - Pipboy" "Greys-Dark" "PSP" "Pokedex - Blue" \
     "Retro Genesis" "Simple Blue" "TRIMUI Blue" "TRIMUI Energy" "TRIMUI HeyDW White" "TRIMUI Retro" "TRIMUI YaHei" "Windows95"; do
     rm -rf "$SD/Themes/$t"
+    rm -rf "$SD/trimui/res/crossmix-os/theme_$t"
 done
 for i in "BlazeWind" "Burst! (Centered)" "Burst! (Tiles)" "Burst!" "Cozy" "Epic Noir (Controllers)" "Epic Noir (Tile images)" \
     "Fallout - Pipboy" "Greys-Dark" "Pokedex (Flow)" "Pokedex (Grid)" "Windows95" "XMB Automatic"; do
