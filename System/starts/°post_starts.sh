@@ -182,6 +182,8 @@ if [ ! -f "/mnt/SDCARD/trimui/app/cmd_to_run.sh" ]; then
 	fi
 fi
 
+pgrep -f wifi_wake_watch.sh >/dev/null || /mnt/SDCARD/System/usr/trimui/scripts/wifi_wake_watch.sh &
+
 wifi_value=$(/usr/trimui/bin/systemval wifi)
 if [ "$wifi_value" -eq 1 ]; then
 	wifi_workaround &

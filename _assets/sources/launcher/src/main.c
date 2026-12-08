@@ -127,7 +127,7 @@ static struct {
 } sheet;
 
 /* Search: on-screen keyboard on the right, results on the left. */
-#define KB_COLS 7
+#define KB_COLS 10
 typedef struct { const char *label; char ch; int row, col, span; const char *ins; } Key;
 static Key keys[56];
 static int nkeys, nkeys_base;   /* keys past nkeys_base only show while typing text, not searching */
@@ -807,18 +807,18 @@ static void sheet_handle(Button b, Uint32 now)
 
 static char key_labels[36][2], key_mode[4] = "ABC";
 
-/* 0: search, 1-3: password lower case, upper case, symbols. */
+/* QWERTY: 36 keys that change with the set (number row and letters), the rest fixed.
+ * 0: search, 1-3: text entry lower case, upper case, symbols. */
 static void keys_charset(int set)
 {
     static const char *sets[] = {
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
-        "abcdefghijklmnopqrstuvwxyz0123456789",
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
-        "!@#$%^&*()-_=+[]{};:'\",.<>/?\\|`~",
+        "1234567890QWERTYUIOPASDFGHJKLZXCVBNM",
+        "1234567890qwertyuiopasdfghjklzxcvbnm",
+        "1234567890QWERTYUIOPASDFGHJKLZXCVBNM",
+        "1234567890!#$%^&*()?~`=+[]{};'\"<>,\\|",
     };
-    size_t n = strlen(sets[set]);
     for (int i = 0; i < 36; i++) {
-        key_labels[i][0] = i < (int)n ? sets[set][i] : 0;
+        key_labels[i][0] = sets[set][i];
         keys[i].ch = key_labels[i][0];
     }
     snprintf(key_mode, sizeof key_mode, "%s", set == 1 ? "ABC" : set == 2 ? "#+=" : "abc");
@@ -826,23 +826,27 @@ static void keys_charset(int set)
 
 static void keys_build(void)
 {
-    for (int i = 0; i < 36; i++)
-        keys[nkeys++] = (Key){key_labels[i], 0, i / KB_COLS, i % KB_COLS, 1, NULL};
+    static const int row_start[] = {0, 10, 20, 29, 36};
+    for (int r = 0; r < 4; r++)
+        for (int i = row_start[r]; i < row_start[r + 1]; i++)
+            keys[nkeys++] = (Key){key_labels[i], 0, r, i - row_start[r], 1, NULL};
     keys_charset(0);
-    /* Row 5 starts with "9"; space and delete share the rest of it. */
-    keys[nkeys++] = (Key){"Space", ' ', 5, 1, 3, NULL};
-    keys[nkeys++] = (Key){"", '\b', 5, 4, 3, NULL};
-    nkeys_base = nkeys;
-    static const char punct[] = "./:@-_";
-    static char punct_labels[sizeof punct][2];
-    for (int i = 0; punct[i]; i++) {
-        punct_labels[i][0] = punct[i];
-        keys[nkeys++] = (Key){punct_labels[i], punct[i], 6, i, 1, NULL};
+    static const struct { char ch; int row, col; } fixed[] = {
+        {':', 2, 9}, {'.', 3, 7}, {'/', 3, 8}, {'@', 3, 9}, {'-', 4, 2}, {'_', 4, 7},
+    };
+    static char fixed_labels[6][2];
+    for (int i = 0; i < 6; i++) {
+        fixed_labels[i][0] = fixed[i].ch;
+        keys[nkeys++] = (Key){fixed_labels[i], fixed[i].ch, fixed[i].row, fixed[i].col, 1, NULL};
     }
-    keys[nkeys++] = (Key){key_mode, KEY_MODE, 6, 6, 1, NULL};
-    keys[nkeys++] = (Key){"https://", 0, 7, 0, 3, "https://"};
-    keys[nkeys++] = (Key){"smb://", 0, 7, 3, 2, "smb://"};
-    keys[nkeys++] = (Key){".local", 0, 7, 5, 2, ".local"};
+    keys[nkeys++] = (Key){"Space", ' ', 4, 3, 4, NULL};
+    keys[nkeys++] = (Key){"", '\b', 4, 8, 2, NULL};
+    nkeys_base = nkeys;
+    keys[nkeys++] = (Key){key_mode, KEY_MODE, 4, 0, 2, NULL};
+    keys[nkeys++] = (Key){"https://", 0, 5, 0, 3, "https://"};
+    keys[nkeys++] = (Key){"smb://", 0, 5, 3, 2, "smb://"};
+    keys[nkeys++] = (Key){"192.168.", 0, 5, 5, 3, "192.168."};
+    keys[nkeys++] = (Key){".local", 0, 5, 8, 2, ".local"};
 }
 
 static int keys_shown(void) { return pw.open ? nkeys : nkeys_base; }
@@ -1112,7 +1116,7 @@ static void pw_show(void)
     pw.open = 1;
     pw.set = 1;
     keys_charset(1);
-    search.key = 0;
+    search.key = 10;
     key_place();
     spring_snap(&search.kx, search.kx.target);
     spring_snap(&search.ky, search.ky.target);
@@ -2560,7 +2564,7 @@ static void draw_keyboard(int active)
 static void draw_search(void)
 {
     /* Query field */
-    float fx = MARGIN + gx, fw = ART_X - MARGIN - 40;
+    float fx = MARGIN + gx, fw = KB_X - MARGIN - 48;
     fill_rrect(fx, 88, fw, 52, 14, CA(C_CARD));
     if (search.q[0]) {
         draw_text(F_BODY, search.q, fx + 20, 114 - font_height(F_BODY) / 2.0f, CA(C_LABEL), ALIGN_LEFT, (int)fw - 60);
