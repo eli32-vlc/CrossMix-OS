@@ -128,9 +128,10 @@ static struct {
 
 /* Search: on-screen keyboard on the right, results on the left. */
 #define KB_COLS 7
-typedef struct { const char *label; char ch; int row, col, span; } Key;
-static Key keys[40];
-static int nkeys;
+typedef struct { const char *label; char ch; int row, col, span; const char *ins; } Key;
+static Key keys[56];
+static int nkeys, nkeys_base;   /* keys past nkeys_base only show while typing text, not searching */
+#define KEY_MODE 1
 static struct {
     int open, in_results, key, indexed;
     char q[64];
@@ -804,7 +805,7 @@ static void sheet_handle(Button b, Uint32 now)
     }
 }
 
-static char key_labels[36][2];
+static char key_labels[36][2], key_mode[4] = "ABC";
 
 /* 0: search, 1-3: password lower case, upper case, symbols. */
 static void keys_charset(int set)
@@ -820,17 +821,31 @@ static void keys_charset(int set)
         key_labels[i][0] = i < (int)n ? sets[set][i] : 0;
         keys[i].ch = key_labels[i][0];
     }
+    snprintf(key_mode, sizeof key_mode, "%s", set == 1 ? "ABC" : set == 2 ? "#+=" : "abc");
 }
 
 static void keys_build(void)
 {
     for (int i = 0; i < 36; i++)
-        keys[nkeys++] = (Key){key_labels[i], 0, i / KB_COLS, i % KB_COLS, 1};
+        keys[nkeys++] = (Key){key_labels[i], 0, i / KB_COLS, i % KB_COLS, 1, NULL};
     keys_charset(0);
     /* Row 5 starts with "9"; space and delete share the rest of it. */
-    keys[nkeys++] = (Key){"Space", ' ', 5, 1, 3};
-    keys[nkeys++] = (Key){"", '\b', 5, 4, 3};
+    keys[nkeys++] = (Key){"Space", ' ', 5, 1, 3, NULL};
+    keys[nkeys++] = (Key){"", '\b', 5, 4, 3, NULL};
+    nkeys_base = nkeys;
+    static const char punct[] = "./:@-_";
+    static char punct_labels[sizeof punct][2];
+    for (int i = 0; punct[i]; i++) {
+        punct_labels[i][0] = punct[i];
+        keys[nkeys++] = (Key){punct_labels[i], punct[i], 6, i, 1, NULL};
+    }
+    keys[nkeys++] = (Key){key_mode, KEY_MODE, 6, 6, 1, NULL};
+    keys[nkeys++] = (Key){"https://", 0, 7, 0, 3, "https://"};
+    keys[nkeys++] = (Key){"smb://", 0, 7, 3, 2, "smb://"};
+    keys[nkeys++] = (Key){".local", 0, 7, 5, 2, ".local"};
 }
+
+static int keys_shown(void) { return pw.open ? nkeys : nkeys_base; }
 
 static int str_has(const char *hay, const char *needle, size_t n)
 {
@@ -901,7 +916,7 @@ static void search_close(void) { spring_set(&search.a, 0); }
 
 static int key_at(int row, int col)
 {
-    for (int i = 0; i < nkeys; i++)
+    for (int i = 0; i < keys_shown(); i++)
         if (keys[i].row == row && col >= keys[i].col && col < keys[i].col + keys[i].span)
             return i;
     return -1;
@@ -1150,8 +1165,16 @@ static void pw_handle(Button b, Uint32 now)
     case PAD_LEFT: key_move(-1, 0); break;
     case PAD_RIGHT: key_move(1, 0); break;
     case PAD_A: {
-        char ch = keys[search.key].ch;
-        if (ch == '\b') {
+        const Key *k = &keys[search.key];
+        char ch = k->ch;
+        if (k->ins) {
+            size_t m = strlen(k->ins);
+            if (n + m < sizeof pw.pw)
+                memcpy(pw.pw + n, k->ins, m + 1);
+        } else if (ch == KEY_MODE) {
+            pw.set = pw.set % 3 + 1;
+            keys_charset(pw.set);
+        } else if (ch == '\b') {
             if (n) pw.pw[n - 1] = 0;
         } else if (ch && n + 1 < sizeof pw.pw) {
             pw.pw[n] = ch;
@@ -2511,7 +2534,7 @@ static void draw_keyboard(int active)
     float kx0 = KB_X + gx, ky0 = 88;
     float hx = kx0 + search.kx.x * (KEY + KEY_GAP), hy = ky0 + search.ky.x * (KEY + KEY_GAP);
     float hw = search.kw.x * (KEY + KEY_GAP) - KEY_GAP;
-    for (int i = 0; i < nkeys; i++) {
+    for (int i = 0; i < keys_shown(); i++) {
         const Key *k = &keys[i];
         float x = kx0 + k->col * (KEY + KEY_GAP), y = ky0 + k->row * (KEY + KEY_GAP);
         float w = k->span * (KEY + KEY_GAP) - KEY_GAP;
@@ -2519,7 +2542,7 @@ static void draw_keyboard(int active)
     }
     if (active)
         fill_rrect(hx - 3, hy - 3, hw + 6, KEY + 6, 14, CA(C_PILL));
-    for (int i = 0; i < nkeys; i++) {
+    for (int i = 0; i < keys_shown(); i++) {
         const Key *k = &keys[i];
         float x = kx0 + k->col * (KEY + KEY_GAP), y = ky0 + k->row * (KEY + KEY_GAP);
         float w = k->span * (KEY + KEY_GAP) - KEY_GAP;
@@ -2834,13 +2857,26 @@ static void draw_password(void)
         shown[n * 3] = 0;
     }
     float ty = 114 - font_height(F_BODY) / 2.0f;
+    /* Long text scrolls so the end being typed stays visible. */
+    static char last[sizeof shown];
+    static size_t skip;
+    int maxw = (int)fw - 60;
+    if (strcmp(last, shown)) {
+        snprintf(last, sizeof last, "%s", shown);
+        skip = 0;
+        while (shown[skip] && text_width(F_BODY, shown + skip) > maxw) {
+            skip++;
+            while ((shown[skip] & 0xC0) == 0x80) skip++;
+        }
+    }
+    const char *vis = shown + skip;
     if (n)
-        draw_text(F_BODY, shown, fx + 20, ty, CA(C_LABEL), ALIGN_LEFT, (int)fw - 60);
+        draw_text(F_BODY, vis, fx + 20, ty, CA(C_LABEL), ALIGN_LEFT, maxw);
     else
         draw_text(F_BODY, pw.field < 0 ? "Password" : pw.field == 1 ? (nas[pw.srv].type == NAS_SMB ? "192.168.1.10/share" : "https://nas.local:5006/roms")
                           : NAS_FIELDS[pw.field], fx + 20, ty, CA(C_TER), ALIGN_LEFT, 0);
     draw_text(F_SMALL, pw.field < 0 ? pw.net.ssid : NAS_FIELDS[pw.field], fx + fw - 20, 114 - font_height(F_SMALL) / 2.0f, CA(C_SECOND), ALIGN_RIGHT, (int)fw / 2);
-    float cx = fx + 20 + (n ? text_width(F_BODY, shown) + 2 : 0);
+    float cx = fx + 20 + (n ? text_width(F_BODY, vis) + 2 : 0);
     if (SDL_GetTicks() % 1000 < 500)
         fill_rrect(cx, 100, 3, 28, 1.5f, CA(C_ACCENT));
     draw_keyboard(1);
