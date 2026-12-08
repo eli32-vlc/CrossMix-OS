@@ -12,6 +12,7 @@
 #include "gfx.h"
 #include "icons.h"
 #include "sysset.h"
+#include "nas.h"
 #include "input.h"
 
 #include <SDL2/SDL.h>
@@ -154,12 +155,12 @@ static struct {
 /* Native settings pages and the Scraper and Boot Logo apps: rows of sliders,
  * switches, choices, single-choice pickers, links to sub-pages and actions. */
 enum { R_SLIDER, R_SWITCH, R_CHOICE, R_INFO, R_PICK, R_LINK, R_ACTION };
-enum { SRC_NONE, SRC_PREF, SRC_DISP, SRC_SCRAPER, SRC_FN };
+enum { SRC_NONE, SRC_PREF, SRC_DISP, SRC_SCRAPER, SRC_FN, SRC_NAS };
 enum { F_DISPLAY, F_SOUND, F_CONTROLS, F_TIME, F_TZ, F_HOTSPOT, F_SSH, F_ABOUT,
-       F_LANG, F_SCRAPER, F_MEDIA, F_REGION, F_BOOTLOGO };
+       F_LANG, F_SCRAPER, F_MEDIA, F_REGION, F_BOOTLOGO, F_NAS, F_NAS_SERVER, F_NAS_BROWSE, F_NAS_DEST };
 static const char *FORM_TITLES[] = {"Display", "Sound", "Controls", "Date & Time", "Time Zone", "Hotspot",
                                     "SSH", "About", "Language", "Scraper", "Media Type", "Region",
-                                    "Boot Logo"};
+                                    "Boot Logo", "NAS", "Server", "Browse", "Download To"};
 static const int DIM_OPTS[] = {120, 300, 600, 900, 1800, DIM_NEVER};
 static const char *const DIM_NAMES[] = {"2 minutes", "5 minutes", "10 minutes", "15 minutes", "30 minutes", "Never"};
 typedef struct {
@@ -174,10 +175,10 @@ typedef struct {
 } Row;
 static struct {
     int form, n, cap, art;
-    char arg[256];
+    char arg[1024];
     Row *v;
 } fm;
-static struct { int form, focus; char arg[256]; } fstack[8];
+static struct { int form, focus; char arg[1024]; } fstack[8];
 static char fn_name[24][48], fn_file[24][64];
 static int fn_n;
 static int fdepth;
@@ -187,10 +188,20 @@ static void form_open(int form, Uint32 now);
 /* Wi-Fi password entry, sharing the search keyboard. */
 static struct {
     int open, set, shown;   /* set: 1 lower case, 2 upper case, 3 symbols */
+    int field, srv;         /* field >= 0: editing NAS server srv instead of Wi-Fi */
     WifiNet net;
-    char pw[64];
+    char pw[256];
     Spring a;
 } pw;
+
+/* NAS browser: the listing cache, keyed by the browse form's "server|path" arg. */
+static char nas_key[1024], nas_err[160];
+static NasEntry *nas_ents;
+static int nas_nents, nas_loaded;
+static struct { int srv; char path[1024], name[256]; long long size; } nas_pick;
+static const int NAS_TYPES[] = {NAS_WEBDAV, NAS_SMB};
+static const char *const NAS_TYPE_NAMES[] = {"WebDAV", "SMB"};
+static const char *const NAS_FIELDS[] = {"Name", "Address", "Username", "Password"};
 static char sysmsg[160];
 
 static void page_open(int page, Uint32 now);
@@ -635,7 +646,7 @@ static int app_form(const Item *it)
 {
     const char *b = strrchr(it->path, '/');
     b = b ? b + 1 : it->path;
-    return !strcmp(b, "Scraper") ? F_SCRAPER : !strcmp(b, "BootLogo") ? F_BOOTLOGO : -1;
+    return !strcmp(b, "Scraper") ? F_SCRAPER : !strcmp(b, "BootLogo") ? F_BOOTLOGO : !strcmp(b, "NAS") ? F_NAS : -1;
 }
 
 static void activate(Uint32 now)
@@ -1081,12 +1092,9 @@ static void page_close(Uint32 now)
     spring_set(&pg.a, 0);
 }
 
-static void pw_open(const WifiNet *net)
+static void pw_show(void)
 {
     pw.open = 1;
-    pw.net = *net;
-    pw.pw[0] = 0;
-    pw.shown = 0;
     pw.set = 1;
     keys_charset(1);
     search.key = 0;
@@ -1095,6 +1103,38 @@ static void pw_open(const WifiNet *net)
     spring_snap(&search.ky, search.ky.target);
     spring_snap(&search.kw, search.kw.target);
     spring_set(&pw.a, 1);
+}
+
+static void pw_open(const WifiNet *net)
+{
+    pw.field = -1;
+    pw.net = *net;
+    pw.pw[0] = 0;
+    pw.shown = 0;
+    pw_show();
+}
+
+static char *nas_field(NasServer *s, int field, size_t *cap)
+{
+    switch (field) {
+    case 0: *cap = sizeof s->name; return s->name;
+    case 1: *cap = sizeof s->addr; return s->addr;
+    case 2: *cap = sizeof s->user; return s->user;
+    default: *cap = sizeof s->pass; return s->pass;
+    }
+}
+
+static void nas_edit_open(int srv, int field)
+{
+    if (srv < 0 || srv >= nas_n)
+        return;
+    size_t cap;
+    memset(&pw.net, 0, sizeof pw.net);
+    pw.field = field;
+    pw.srv = srv;
+    snprintf(pw.pw, sizeof pw.pw, "%s", nas_field(&nas[srv], field, &cap));
+    pw.shown = field != 3;
+    pw_show();
 }
 
 static void pw_close(void) { spring_set(&pw.a, 0); }
@@ -1124,7 +1164,18 @@ static void pw_handle(Button b, Uint32 now)
     case PAD_SELECT: pw.shown = !pw.shown; break;
     case PAD_B: pw_close(); break;
     case PAD_START:
-        if (n < 8) {
+        if (pw.field >= 0) {
+            size_t cap;
+            char *dst = nas_field(&nas[pw.srv], pw.field, &cap);
+            snprintf(dst, cap, "%s", pw.pw);
+            if (pw.field == 0 && !dst[0])
+                snprintf(dst, cap, "Server %d", pw.srv + 1);
+            nas_key[0] = 0;
+            if (nas_save() != 0)
+                show_toast("Could not save the server list", now);
+            pw_close();
+            form_build(1);
+        } else if (n < 8 || n > 63) {
             show_toast("Wi-Fi passwords are 8 to 63 characters", now);
         } else if (wifi_join(&pw.net, pw.pw, sysmsg, sizeof sysmsg) == 0) {
             pw_close();
@@ -1435,6 +1486,154 @@ static void build_bootlogo(void)
     free(dir);
 }
 
+static const char *nas_arg_path(const char *arg, int *srv)
+{
+    *srv = atoi(arg);
+    const char *p = strchr(arg, '|');
+    return p ? p + 1 : "";
+}
+
+static void fmt_size(long long b, char *out, size_t n)
+{
+    if (b >= 1LL << 30) snprintf(out, n, "%.1f GB", (double)b / (1 << 30));
+    else if (b >= 1LL << 20) snprintf(out, n, "%.0f MB", (double)b / (1 << 20));
+    else if (b >= 1024) snprintf(out, n, "%.0f KB", (double)b / 1024);
+    else snprintf(out, n, "%lld B", b);
+}
+
+static int nas_ent_cmp(const void *a, const void *b)
+{
+    const NasEntry *x = a, *y = b;
+    if (x->dir != y->dir)
+        return y->dir - x->dir;
+    return strcasecmp(x->name, y->name);
+}
+
+static void build_nas(void)
+{
+    if (!nas_loaded) {
+        nas_load();
+        nas_loaded = 1;
+    }
+    for (int i = 0; i < nas_n; i++) {
+        Row *r = row_add(R_LINK, ICON_HARD_DRIVE + 1, nas[i].name[0] ? nas[i].name : "Server");
+        r->id = F_NAS_SERVER;
+        r->arg = strfmt("%d", i);
+        snprintf(r->value, sizeof r->value, "%s", NAS_TYPE_NAMES[nas[i].type == NAS_SMB]);
+    }
+    Row *r = row_add(R_ACTION, ICON_HARD_DRIVE + 1, "Add server");
+    r->arg = strdup("@nasadd");
+    NasJob j[6];
+    int nj = nas_jobs(j, 6);
+    for (int i = 0; i < nj; i++) {
+        char v[96], a[32], b[32];
+        fmt_size(j[i].done, a, sizeof a);
+        fmt_size(j[i].size, b, sizeof b);
+        if (j[i].state == 1) snprintf(v, sizeof v, "Done");
+        else if (j[i].state == 2) snprintf(v, sizeof v, "Failed");
+        else if (j[i].size > 0) snprintf(v, sizeof v, "%d%% of %s", (int)(j[i].done * 100 / j[i].size), b);
+        else snprintf(v, sizeof v, "%s so far", a);
+        row_info(ICON_DOWNLOAD + 1, j[i].name, v);
+    }
+}
+
+static void build_nas_server(void)
+{
+    int s = atoi(fm.arg);
+    if (s < 0 || s >= nas_n)
+        return;
+    NasServer *v = &nas[s];
+    Row *r = row_add(R_LINK, ICON_FOLDER + 1, "Browse");
+    r->id = F_NAS_BROWSE;
+    r->arg = strfmt("%d|", s);
+    r = row_add(R_CHOICE, ICON_SLIDERS + 1, "Protocol");
+    r->src = SRC_NAS;
+    r->id = s;
+    r->v = v->type;
+    r->opts = NAS_TYPES;
+    r->optn = NAS_TYPE_NAMES;
+    r->nopts = 2;
+    static const IconId icons[] = {ICON_HARD_DRIVE, ICON_GLOBE, ICON_KEY_ROUND, ICON_LOCK};
+    for (int f = 0; f < 4; f++) {
+        r = row_add(R_ACTION, icons[f] + 1, NAS_FIELDS[f]);
+        r->arg = strdup("@nasf");
+        r->id = f;
+        size_t cap;
+        const char *val = nas_field(v, f, &cap);
+        snprintf(r->value, sizeof r->value, "%.95s", !val[0] ? (f == 3 ? "None" : "Not set") : f == 3 ? "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2" : val);
+    }
+    r = row_add(R_ACTION, ICON_DELETE + 1, "Delete server");
+    r->arg = strdup("@nasdel");
+}
+
+static void build_nas_browse(void)
+{
+    int s;
+    const char *path = nas_arg_path(fm.arg, &s);
+    if (s < 0 || s >= nas_n)
+        return;
+    if (strcmp(nas_key, fm.arg)) {
+        free(nas_ents);
+        nas_ents = NULL;
+        nas_err[0] = 0;
+        snprintf(nas_key, sizeof nas_key, "%s", fm.arg);
+        nas_nents = nas_list(&nas[s], path, &nas_ents, nas_err, sizeof nas_err);
+        if (nas_nents < 0) {
+            nas_nents = 0;
+            nas_key[0] = 0;   /* try again next time */
+        } else {
+            qsort(nas_ents, (size_t)nas_nents, sizeof *nas_ents, nas_ent_cmp);
+        }
+    }
+    if (nas_err[0])
+        row_info(ICON_INFO + 1, nas_err, "");
+    for (int i = 0; i < nas_nents; i++) {
+        const NasEntry *e = &nas_ents[i];
+        Row *r;
+        if (e->dir) {
+            r = row_add(R_LINK, ICON_FOLDER + 1, e->name);
+            r->id = F_NAS_BROWSE;
+            r->arg = strfmt("%d|%s%s%s", s, path, path[0] ? "/" : "", e->name);
+        } else {
+            r = row_add(R_ACTION, ICON_DOWNLOAD + 1, e->name);
+            r->arg = strdup("@nasget");
+            r->id = i;
+            fmt_size(e->size, r->value, sizeof r->value);
+        }
+    }
+}
+
+/* Systems that list this file; ones named like the remote folder come first. */
+static void build_nas_dest(void)
+{
+    char parent[256] = "";
+    const char *sl = strrchr(nas_pick.path, '/');
+    if (sl) {
+        const char *ps = sl;
+        while (ps > nas_pick.path && ps[-1] != '/')
+            ps--;
+        snprintf(parent, sizeof parent, "%.*s", (int)(sl - ps), ps);
+    }
+    for (int pass = 0; pass < 3; pass++) {
+        if (pass == 2 && fm.n > 0)
+            break;   /* every system only when none lists this file type */
+        for (int i = 0; i < emus.n; i++) {
+            const Emu *e = &emus.v[i];
+            if (!e->rompath)
+                continue;
+            const char *b = strrchr(e->rompath, '/');
+            b = b ? b + 1 : e->rompath;
+            int named = parent[0] && !strcasecmp(b, parent);
+            int fits = e->exts && strcmp(e->exts, "||") && ext_ok(e->exts, nas_pick.name);
+            if ((pass == 0 && !(fits && named)) || (pass == 1 && !(fits && !named)))
+                continue;
+            Row *r = row_add(R_PICK, ICON_GAMEPAD_2 + 1, e->label);
+            r->arg = strdup(e->rompath);
+            snprintf(r->value, sizeof r->value, "%.95s", b);
+        }
+    }
+}
+
 static void form_build(int keep)
 {
     int old_n = fm.n;
@@ -1488,6 +1687,10 @@ static void form_build(int keep)
             }
         }
         break;
+    case F_NAS: build_nas(); break;
+    case F_NAS_SERVER: build_nas_server(); break;
+    case F_NAS_BROWSE: build_nas_browse(); break;
+    case F_NAS_DEST: build_nas_dest(); break;
     case F_TIME: build_time(); break;
     case F_TZ: build_tz(); break;
     case F_HOTSPOT: {
@@ -1603,6 +1806,12 @@ static int row_apply(Row *r, int v)
     case SRC_DISP:
         rc = disp_set(r->id, v, sysmsg, sizeof sysmsg);
         break;
+    case SRC_NAS:
+        nas[r->id].type = v;
+        nas_key[0] = 0;
+        if ((rc = nas_save()) != 0)
+            snprintf(sysmsg, sizeof sysmsg, "Could not save the server list");
+        break;
     case SRC_FN:
         rc = r->id < fn_n ? fn_set(fn_file[r->id], v, sysmsg, sizeof sysmsg) : -1;
         break;
@@ -1627,6 +1836,26 @@ static void row_pick(Row *r, Uint32 now)
         if (rc != 0)
             snprintf(sysmsg, sizeof sysmsg, "Could not save the scraper settings");
         break;
+    case F_NAS_DEST: {
+        char *dest = strfmt("%s/%s", r->arg, nas_pick.name);
+        struct stat sb;
+        if (stat(dest, &sb) == 0) {
+            snprintf(sysmsg, sizeof sysmsg, "%.100s is already in that folder", nas_pick.name);
+            rc = -1;
+        } else {
+            mkdir(r->arg, 0755);
+            rc = nas_download(&nas[nas_pick.srv], nas_pick.path, nas_pick.size, dest, sysmsg, sizeof sysmsg);
+        }
+        free(dest);
+        if (rc == 0) {
+            snprintf(sysmsg, sizeof sysmsg, "Downloading %.120s", nas_pick.name);
+            show_toast(sysmsg, now);
+            form_pop();
+            form_build(1);
+            return;
+        }
+        break;
+    }
     case F_BOOTLOGO: {
         char *script = strfmt("%s/Emus/_BootLogo/launch.sh", sd_root());
         rc = launch_tool(script, r->arg);
@@ -1651,6 +1880,53 @@ static void row_pick(Row *r, Uint32 now)
         form_build(1);
     } else {
         form_build(1);
+    }
+}
+
+static void nas_action(const Row *r, Uint32 now)
+{
+    static Uint32 del_armed;
+    int s = atoi(fm.arg);
+    if (!strcmp(r->arg, "@nasadd")) {
+        if (nas_n >= NAS_MAX) {
+            show_toast("You can add up to 16 servers", now);
+            return;
+        }
+        NasServer *v = &nas[nas_n];
+        memset(v, 0, sizeof *v);
+        v->type = NAS_WEBDAV;
+        snprintf(v->name, sizeof v->name, "Server %d", nas_n + 1);
+        nas_n++;
+        if (nas_save() != 0)
+            show_toast("Could not save the server list", now);
+        char a[16];
+        snprintf(a, sizeof a, "%d", nas_n - 1);
+        form_push(F_NAS_SERVER, a);
+    } else if (!strcmp(r->arg, "@nasf")) {
+        nas_edit_open(s, r->id);
+    } else if (!strcmp(r->arg, "@nasdel")) {
+        if (s < 0 || s >= nas_n)
+            return;
+        if (!del_armed || now - del_armed > 3000) {
+            del_armed = now;
+            show_toast("Press A again to delete this server", now);
+            return;
+        }
+        del_armed = 0;
+        memmove(&nas[s], &nas[s + 1], sizeof nas[0] * (size_t)(nas_n - s - 1));
+        nas_n--;
+        nas_key[0] = 0;
+        if (nas_save() != 0)
+            show_toast("Could not save the server list", now);
+        form_pop();
+        form_build(1);
+    } else if (!strcmp(r->arg, "@nasget") && r->id < nas_nents) {
+        const char *path = nas_arg_path(fm.arg, &nas_pick.srv);
+        const NasEntry *e = &nas_ents[r->id];
+        snprintf(nas_pick.path, sizeof nas_pick.path, "%s%s%s", path, path[0] ? "/" : "", e->name);
+        snprintf(nas_pick.name, sizeof nas_pick.name, "%s", e->name);
+        nas_pick.size = e->size;
+        form_push(F_NAS_DEST, "");
     }
 }
 
@@ -1717,6 +1993,8 @@ static void form_handle(Button b, Uint32 now)
             else
                 show_toast("Root password is now 1234", now);
             form_build(1);
+        } else if (r->kind == R_ACTION && r->arg && !strncmp(r->arg, "@nas", 4)) {
+            nas_action(r, now);
         } else if (r->kind == R_ACTION) {
             char *script = strfmt("%s/Emus/_Scraper/screenscraper.sh", sd_root());
             int rc = launch_tool(script, r->arg);
@@ -1783,6 +2061,43 @@ static void page_handle(Button b, Uint32 now)
         }
         break;
     default: break;
+    }
+}
+
+/* Once a second: announces finished downloads and refreshes the NAS page. */
+static void nas_tick(Uint32 now)
+{
+    static Uint32 last;
+    static char old[64][32];
+    static int nold, primed;
+    if (now - last < 1000)
+        return;
+    last = now;
+    NasJob j[32];
+    int n = nas_jobs(j, 32), running = 0;
+    for (int i = 0; i < n; i++) {
+        if (j[i].state == 0) {
+            running = 1;
+            continue;
+        }
+        int known = 0;
+        for (int k = 0; k < nold && !known; k++)
+            known = !strcmp(old[k], j[i].id);
+        if (known)
+            continue;
+        if (nold < 64)
+            snprintf(old[nold++], sizeof old[0], "%s", j[i].id);
+        if (primed) {
+            snprintf(sysmsg, sizeof sysmsg, j[i].state == 1 ? "Downloaded %.120s" : "Download failed: %.110s", j[i].name);
+            show_toast(sysmsg, now);
+            sysmsg[0] = 0;
+            running = 1;
+        }
+    }
+    primed = 1;
+    if (running && pg.page == PAGE_FORM && fm.form == F_NAS && !pw.open) {
+        form_build(1);
+        dirty = 1;
     }
 }
 
@@ -2317,10 +2632,16 @@ static void draw_form(void)
         for (char *c = tz_title; *c; c++)
             if (*c == '_') *c = ' ';
         title = tz_title;
+    } else if (fm.form == F_NAS_SERVER || fm.form == F_NAS_BROWSE) {
+        int s;
+        const char *p = nas_arg_path(fm.arg, &s), *b = strrchr(p, '/');
+        snprintf(tz_title, sizeof tz_title, "%s", p[0] ? (b ? b + 1 : p) : s >= 0 && s < nas_n ? nas[s].name : "NAS");
+        title = tz_title;
     }
     draw_text(F_TITLE, title, x, 96, CA(C_LABEL), ALIGN_LEFT, 900);
     if (fm.n == 0) {
-        draw_empty(fm.form == F_BOOTLOGO ? "No boot logos found" : "Nothing here");
+        draw_empty(fm.form == F_BOOTLOGO ? "No boot logos found" : fm.form == F_NAS_BROWSE ? "This folder is empty"
+                   : fm.form == F_NAS_DEST ? "No game systems found" : "Nothing here");
     } else {
         SDL_Rect clip = {0, CONTENT_Y - 8, W, CONTENT_H + 16};
         SDL_RenderSetClipRect(R, &clip);
@@ -2399,9 +2720,16 @@ static void draw_form(void)
     case R_SWITCH: draw_hint(&hx, "A", r->v ? "Turn Off" : "Turn On"); break;
     case R_CHOICE: draw_hint(&hx, "A", "Change"); break;
     case R_LINK: draw_hint(&hx, "A", "Open"); break;
-    case R_ACTION: draw_hint(&hx, "A", r->arg && !strcmp(r->arg, "@rootpw") ? "Set" : "Scrape"); break;
+    case R_ACTION: {
+        const char *a = r->arg ? r->arg : "";
+        draw_hint(&hx, "A", !strcmp(a, "@rootpw") ? "Set" : !strcmp(a, "@nasget") ? "Download"
+                            : !strcmp(a, "@nasf") ? "Edit" : !strcmp(a, "@nasdel") ? "Delete"
+                            : !strcmp(a, "@nasadd") ? "Add" : "Scrape");
+        break;
+    }
     case R_PICK:
         if (fm.form == F_BOOTLOGO) draw_hint(&hx, "A", "Flash");
+        else if (fm.form == F_NAS_DEST) draw_hint(&hx, "A", "Download Here");
         else if (!r->checked) draw_hint(&hx, "A", "Select");
         break;
     default: break;
@@ -2496,7 +2824,7 @@ static void draw_password(void)
 {
     float fx = MARGIN + gx, fw = KB_X - MARGIN - 48;
     fill_rrect(fx, 88, fw, 52, 14, CA(C_CARD));
-    char shown[64 * 3 + 1];
+    char shown[sizeof pw.pw * 3 + 1];
     size_t n = strlen(pw.pw);
     if (pw.shown) {
         snprintf(shown, sizeof shown, "%s", pw.pw);
@@ -2509,14 +2837,15 @@ static void draw_password(void)
     if (n)
         draw_text(F_BODY, shown, fx + 20, ty, CA(C_LABEL), ALIGN_LEFT, (int)fw - 60);
     else
-        draw_text(F_BODY, "Password", fx + 20, ty, CA(C_TER), ALIGN_LEFT, 0);
-    draw_text(F_SMALL, pw.net.ssid, fx + fw - 20, 114 - font_height(F_SMALL) / 2.0f, CA(C_SECOND), ALIGN_RIGHT, (int)fw / 2);
+        draw_text(F_BODY, pw.field < 0 ? "Password" : pw.field == 1 ? (nas[pw.srv].type == NAS_SMB ? "192.168.1.10/share" : "https://nas.local:5006/roms")
+                          : NAS_FIELDS[pw.field], fx + 20, ty, CA(C_TER), ALIGN_LEFT, 0);
+    draw_text(F_SMALL, pw.field < 0 ? pw.net.ssid : NAS_FIELDS[pw.field], fx + fw - 20, 114 - font_height(F_SMALL) / 2.0f, CA(C_SECOND), ALIGN_RIGHT, (int)fw / 2);
     float cx = fx + 20 + (n ? text_width(F_BODY, shown) + 2 : 0);
     if (SDL_GetTicks() % 1000 < 500)
         fill_rrect(cx, 100, 3, 28, 1.5f, CA(C_ACCENT));
     draw_keyboard(1);
     float hx = W - MARGIN;
-    draw_hint(&hx, "START", "Join");
+    draw_hint(&hx, "START", pw.field < 0 ? "Join" : "Save");
     draw_hint(&hx, "SELECT", pw.shown ? "Hide" : "Show");
     draw_hint(&hx, "Y", pw.set == 1 ? "ABC" : pw.set == 2 ? "#+=" : "abc");
     draw_hint(&hx, "X", "Delete");
@@ -2940,6 +3269,7 @@ int main(int argc, char **argv)
 #ifdef LAUNCHER_DEV
         if (script_path) dt = 1 / 60.0f;
 #endif
+        nas_tick(now);
         int animating = step_all(dt) | intro_on;
 
 #ifdef LAUNCHER_DEV
@@ -2969,6 +3299,7 @@ int main(int argc, char **argv)
 #ifdef LAUNCHER_DEV
             if (script_path) timeout = 0;
 #endif
+            evfd = input_fd();
             if (evfd >= 0) {
                 struct pollfd pf[10] = {{evfd, POLLIN, 0}, {image_wake_fd(), POLLIN, 0}};
                 int np = 2 + sys_pollfds(pf + 2, 8);

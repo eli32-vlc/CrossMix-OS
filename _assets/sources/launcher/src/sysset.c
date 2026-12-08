@@ -37,6 +37,8 @@ static const char *DISP_ATTR[DISP_COUNT] = {
 #define FLAG_DIR "/tmp/system"
 #define WPA_DIR "/etc/wifi/sockets"
 #define WPA_SOCK WPA_DIR "/wlan0"
+#define WPA_TIMEOUT_MS 400
+#define WPA_BACKOFF_MS 3000
 #define BT_REQ "/tmp/bluetooth_request"
 #define BT_RES "/tmp/bluetooth_result"
 #define BT_READY "/tmp/bluetooth_ready"
@@ -774,7 +776,7 @@ static int wpa_socket(int k)
     unlink(a.sun_path);
     struct sockaddr_un d = {.sun_family = AF_UNIX};
     snprintf(d.sun_path, sizeof d.sun_path, "%s", P(WPA_SOCK));
-    struct timeval tv = {3, 0};
+    struct timeval tv = {0, WPA_TIMEOUT_MS * 1000};
     if (bind(fd, (struct sockaddr *)&a, sizeof a) != 0 || connect(fd, (struct sockaddr *)&d, sizeof d) != 0 ||
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv) != 0) {
         int e = errno;
@@ -786,15 +788,39 @@ static int wpa_socket(int k)
     return fd;
 }
 
-/* Sends a command and waits (blocking, 3 s limit) for its reply. */
+static long mono_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000L + t.tv_nsec / 1000000L;
+}
+
+/* Until then wpa_supplicant is treated as busy, e.g. while it re-associates
+ * after a wake from sleep, so the UI never waits on it again and again. */
+static long wpa_busy_until;
+
+/* Sends a command and waits (blocking, WPA_TIMEOUT_MS limit) for its reply. */
 static int wpa_cmd_on(int fd, const char *cmd, char *reply, size_t n)
 {
+    if (mono_ms() < wpa_busy_until) {
+        errno = EBUSY;
+        return -1;
+    }
+    char stale[256];
+    while (recv(fd, stale, sizeof stale, MSG_DONTWAIT) > 0) {
+        /* late reply to a command that timed out */
+    }
     if (send(fd, cmd, strlen(cmd), 0) < 0)
         return -1;
     for (;;) {
         ssize_t r = recv(fd, reply, n - 1, 0);
-        if (r < 0)
+        if (r < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                wpa_busy_until = mono_ms() + WPA_BACKOFF_MS;
+                errno = ETIMEDOUT;
+            }
             return -1;
+        }
         reply[r] = 0;
         if (reply[0] != '<')    /* skip event messages on the attached socket */
             return (int)r;
@@ -864,9 +890,9 @@ static int net_cmp(const void *a, const void *b)
 static void wifi_status(void)
 {
     char r[2048];
-    sys.wifi_state[0] = sys.wifi_ssid[0] = sys.wifi_ip[0] = 0;
     if (wpa_cmd("STATUS", r, sizeof r) < 0)
         return;
+    sys.wifi_state[0] = sys.wifi_ssid[0] = sys.wifi_ip[0] = 0;
     char *save = NULL;
     for (char *l = strtok_r(r, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
         if (!strncmp(l, "wpa_state=", 10)) snprintf(sys.wifi_state, sizeof sys.wifi_state, "%s", l + 10);
@@ -957,6 +983,8 @@ static int wpa_open(char *msg, size_t n)
 {
     if (wpa >= 0)
         return 0;
+    if (mono_ms() < wpa_busy_until)
+        return -1;
     char r[64];
     wpa = wpa_socket(0);
     wpa_ev = wpa < 0 ? -1 : wpa_socket(1);

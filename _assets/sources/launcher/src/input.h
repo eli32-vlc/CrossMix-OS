@@ -8,6 +8,8 @@ typedef enum { PAD_NONE, PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT, PAD_A, PAD_B, PA
 /* Opens the TrimUI gamepad (evdev). Returns its fd, or -1 when there is none
  * (desktop builds use the SDL keyboard instead). */
 int input_open(void);
+/* Current gamepad fd; it changes if the device is reopened after a wake. */
+int input_fd(void);
 /* Collect presses (including auto-repeat for the d-pad) into out[]; returns count. */
 /* Percent of stick travel ignored around the centre (RetroArch's analog dead zone). */
 void input_set_deadzone(int pct);

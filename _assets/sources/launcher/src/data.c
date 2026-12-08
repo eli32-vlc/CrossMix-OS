@@ -193,7 +193,7 @@ int scraper_set(const char *key, const char *value)
 
 /* ---------- emulators ---------- */
 
-static int ext_ok(const char *exts, const char *name)
+int ext_ok(const char *exts, const char *name)
 {
     if (!strcmp(exts, "||"))
         return 1; /* no extlist: MainUI lists every file */

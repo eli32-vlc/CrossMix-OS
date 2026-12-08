@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #define PAD_NAME "TRIMUI Player1"
@@ -15,7 +16,9 @@
 #define REPEAT_RATE 75
 #define REPEAT_FAST 40   /* after one second of holding */
 
-static int fd = -1;
+static int fd = -1, had_pad, dropping, gap_init;
+static Uint32 reopen_at;
+static long long gap_ref;  /* boottime - monotonic, grows while suspended */
 static int held[PAD_COUNT];
 static Uint32 held_since[PAD_COUNT], next_rep[PAD_COUNT];
 static struct input_absinfo stick[2];  /* left stick X, Y; maximum 0 = none */
@@ -63,6 +66,7 @@ int input_open(void)
             continue;
         if (ioctl(f, EVIOCGNAME(sizeof name - 1), name) >= 0 && !strcmp(name, PAD_NAME)) {
             fd = f;
+            had_pad = 1;
             for (int i = 0; i < 2; i++)
                 if (ioctl(f, EVIOCGABS(ABS_X + i), &stick[i]) < 0)
                     memset(&stick[i], 0, sizeof stick[i]);
@@ -74,6 +78,44 @@ int input_open(void)
     if (fd < 0)
         fprintf(stderr, "launcher: gamepad \"%s\" not found, using keyboard\n", PAD_NAME);
     return fd;
+}
+
+int input_fd(void) { return fd; }
+
+static long long clock_ms(clockid_t c)
+{
+    struct timespec t;
+    clock_gettime(c, &t);
+    return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+}
+
+static Button key_button(int code);
+static void stick_update(void);
+static void dirs_update(Uint32 now);
+
+/* Reads the pad's real state after lost events (SYN_DROPPED or a wake from
+ * sleep) so no button stays held and auto-repeats on its own. */
+static void resync(Uint32 now)
+{
+    static const int codes[] = {BTN_EAST, BTN_SOUTH, BTN_WEST, BTN_NORTH, BTN_TL, BTN_TR,
+                                BTN_SELECT, BTN_START, BTN_MODE};
+    unsigned char bits[KEY_MAX / 8 + 1];
+    memset(bits, 0, sizeof bits);
+    int have = fd >= 0 && ioctl(fd, EVIOCGKEY(sizeof bits), bits) >= 0;
+    for (size_t i = 0; i < sizeof codes / sizeof codes[0]; i++) {
+        int c = codes[i];
+        if (!have || !(bits[c / 8] & (1 << (c % 8))))
+            set_state(key_button(c), 0, now);
+    }
+    struct input_absinfo a;
+    for (int i = 0; i < 2; i++) {
+        hat[i] = fd >= 0 && ioctl(fd, EVIOCGABS(ABS_HAT0X + i), &a) >= 0 ? (a.value < 0 ? -1 : a.value > 0) : 0;
+        if (stick[i].maximum && fd >= 0 && ioctl(fd, EVIOCGABS(ABS_X + i), &a) >= 0)
+            stick_v[i] = a.value;
+    }
+    stick_moved = 0;
+    stick_update();
+    dirs_update(now);
 }
 
 static Button key_button(int code)
@@ -127,16 +169,47 @@ static void dirs_update(Uint32 now)
 
 int input_poll(Uint32 now, Button *out, int max)
 {
+    long long gap = clock_ms(CLOCK_BOOTTIME) - clock_ms(CLOCK_MONOTONIC);
+    if (!gap_init) {
+        gap_init = 1;
+        gap_ref = gap;
+    } else if (gap - gap_ref > 500) {
+        resync(now);   /* the device slept since the last poll */
+        gap_ref = gap;
+    }
+    if (fd < 0 && had_pad && (Sint32)(now - reopen_at) >= 0) {
+        reopen_at = now + 1000;
+        if (input_open() >= 0)
+            resync(now);
+    }
     if (fd >= 0) {
         struct input_event ev[32];
         for (;;) {
             ssize_t n = read(fd, ev, sizeof ev);
             if (n <= 0) {
-                if (n < 0 && errno != EAGAIN)
+                if (n < 0 && errno != EAGAIN && errno != EINTR) {
                     fprintf(stderr, "launcher: gamepad read failed: %s\n", strerror(errno));
+                    if (errno == ENODEV || errno == EBADF) {
+                        close(fd);
+                        fd = -1;
+                        reopen_at = now;
+                        resync(now);
+                    }
+                }
                 break;
             }
             for (size_t i = 0; i < (size_t)n / sizeof ev[0]; i++) {
+                if (ev[i].type == EV_SYN && ev[i].code == SYN_DROPPED) {
+                    dropping = 1;
+                    continue;
+                }
+                if (dropping) {
+                    if (ev[i].type == EV_SYN && ev[i].code == SYN_REPORT) {
+                        dropping = 0;
+                        resync(now);
+                    }
+                    continue;
+                }
                 if (ev[i].type == EV_KEY && ev[i].value != 2)
                     set_state(key_button(ev[i].code), ev[i].value, now);
                 else if (ev[i].type == EV_ABS && (ev[i].code == ABS_HAT0X || ev[i].code == ABS_HAT0Y)) {

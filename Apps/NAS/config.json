@@ -1,0 +1,5 @@
+{
+"label":"NAS",
+"launch":"launch.sh",
+"description":"Download your own ROMs from a WebDAV or SMB server"
+}

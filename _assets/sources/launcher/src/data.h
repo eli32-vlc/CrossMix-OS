@@ -41,6 +41,7 @@ typedef struct {
 char *strfmt(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 const char *sd_root(void);
 char *sd_path(const char *path);
+int ext_ok(const char *exts, const char *name);
 
 void emus_load(EmuList *out);
 void emus_free(EmuList *l);

@@ -16,6 +16,7 @@ static SDL_Texture *tex[ICON_COUNT][2];
 /* App folder in Apps/ -> glyph. Apps not listed get APP_FALLBACK. */
 static const struct { const char *dir; IconId icon; } APP_ICONS[] = {
     {"Activities", ICON_ACTIVITY},     {"BootLogo", ICON_IMAGE},
+    {"NAS", ICON_HARD_DRIVE},
     {"EbookReader", ICON_BOOK_OPEN},   {"EmuCleaner", ICON_ERASER},
     {"FileManager", ICON_FOLDER},      {"MusicPlayer", ICON_MUSIC},
     {"OTA-update", ICON_DOWNLOAD},     {"PortMaster", ICON_SAILBOAT},
