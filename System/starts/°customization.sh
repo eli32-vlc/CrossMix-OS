@@ -7,15 +7,18 @@ if [ ! -f "$Current_bg" ]; then
     Current_bg="/mnt/SDCARD/trimui/res/skin/transparent.png"
 fi
 
-################ CrossMix-OS Version Splashscreen ################
+################ Sleek boot animation ################
 
 version=
 IFS= read -r version </mnt/SDCARD/System/usr/trimui/crossmix-version.txt
-/mnt/SDCARD/System/usr/trimui/scripts/infoscreen.sh -i "$Current_bg" -m "CrossMix OS Sleek"
-
-################ CrossMix-OS internal storage Customization ################
 FW_patched_version=
 IFS= read -r FW_patched_version </usr/trimui/crossmix-version.txt
+rm -f /tmp/sleek_boot_done /tmp/sleek_bootanim.pid
+echo 15 >/tmp/sleek_boot_progress
+# The launcher finishes the animation. An update shows its own messages instead.
+[ "$version" = "$FW_patched_version" ] && /mnt/SDCARD/trimui/app/MainUI --bootanim &
+
+################ CrossMix-OS internal storage Customization ################
 
 if [ "$version" != "$FW_patched_version" ]; then
 
@@ -195,7 +198,7 @@ if [ "$version" != "$FW_patched_version" ]; then
             src_dir="/mnt/SDCARD/Apps/BootLogo/Images_1024x768"
         fi
 
-        "/mnt/SDCARD/Emus/_BootLogo/launch.sh" "$src_dir/- CrossMix-OS.bmp"
+        "/mnt/SDCARD/Emus/_BootLogo/launch.sh" "$src_dir/- Sleek.bmp" && touch /mnt/SDCARD/System/etc/sleek_bootlogo_done
     fi
 fi
 
@@ -227,3 +230,19 @@ done
 /mnt/SDCARD/System/etc/led_config.sh &
 
 hostname "TSP"
+
+# Boot logo: black, so the Sleek animation is the only boot screen. Flashed once.
+if [ ! -f /mnt/SDCARD/System/etc/sleek_bootlogo_done ]; then
+    (
+        read -r dev </etc/trimui_device.txt
+        rev=$(grep 'DISTRIB_DESCRIPTION' /etc/openwrt_release | cut -d '.' -f 3)
+        dir=/mnt/SDCARD/Apps/BootLogo/Images_1024x768
+        if [ "$dev" = tsp ]; then
+            dir=/mnt/SDCARD/Apps/BootLogo/Images_1280x720
+            [ "$rev" -gt 20240413 ] && [ "$rev" -lt 20250505 ] && exit 0
+        fi
+        "/mnt/SDCARD/Emus/_BootLogo/launch.sh" "$dir/- Sleek.bmp" && touch /mnt/SDCARD/System/etc/sleek_bootlogo_done
+    ) &
+fi
+
+echo 45 >/tmp/sleek_boot_progress

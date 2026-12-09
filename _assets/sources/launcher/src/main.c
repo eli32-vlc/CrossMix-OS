@@ -28,6 +28,8 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include <signal.h>
+#include <sys/prctl.h>
 
 #define W 1280
 #define H 720
@@ -110,6 +112,12 @@ static int sort_played;     /* game lists: most played first */
 #define INTRO_OUT_MS 1300
 static int intro_on, intro_started;
 static Uint32 intro_t0;
+/* Boot animation: "MainUI --bootanim" draws the intro with a loading bar while
+ * the boot scripts run; the real launcher stops it and finishes the intro. */
+#define BOOT_PID "/tmp/sleek_bootanim.pid"
+#define BOOT_PROGRESS "/tmp/sleek_boot_progress"
+#define BOOT_DONE "/tmp/sleek_boot_done"
+static int bootanim, intro_bar;
 static char exit_title[256];
 static char toast[160];
 static Uint32 toast_until;
@@ -3021,11 +3029,8 @@ static float ease_out(float t)
     return 1 - (1 - t) * (1 - t) * (1 - t);
 }
 
-static void draw_intro(Uint32 now)
+static void draw_intro_text(float a1, float a2, float out)
 {
-    float t = (float)(Sint32)(now - intro_t0);
-    float out = 1 - ease_out((t - INTRO_OUT_MS) / (INTRO_MS - INTRO_OUT_MS));
-    float a1 = ease_out(t / 550), a2 = ease_out((t - 350) / 550);
     const char *name = "CrossMix OS ", *accent = "Sleek";
     float w1 = (float)text_width(F_HERO, name), w2 = (float)text_width(F_HERO, accent);
     float x = (W - w1 - w2) / 2, y = H / 2.0f - 70 + 18 * (1 - a1);
@@ -3033,6 +3038,111 @@ static void draw_intro(Uint32 now)
     draw_text(F_HERO, accent, x + w1, y, col_alpha(C_ACCENT, a1 * out), ALIGN_LEFT, W);
     draw_text(F_BODY, "by Zenith Rifle", W / 2.0f, H / 2.0f + 22 + 12 * (1 - a2),
               col_alpha(C_SECOND, a2 * out), ALIGN_CENTER, W);
+}
+
+static void draw_boot_bar(float v, float a)
+{
+    float w = 220, x = (W - w) / 2, y = H / 2.0f + 84;
+    fill_rrect(x, y, w, 4, 2, col_alpha(C_SECOND, 0.3f * a));
+    float fw = w * clampf(v, 0, 1);
+    if (fw >= 4)
+        fill_rrect(x, y, fw, 4, 2, col_alpha(C_ACCENT, a));
+}
+
+static void draw_intro(Uint32 now)
+{
+    float t = (float)(Sint32)(now - intro_t0);
+    float out = 1 - ease_out((t - INTRO_OUT_MS) / (INTRO_MS - INTRO_OUT_MS));
+    draw_intro_text(ease_out(t / 550), ease_out((t - 350) / 550), out);
+    if (intro_bar)
+        draw_boot_bar(1, out);
+}
+
+static int boot_alive(int pid)
+{
+    char path[64], st[256];
+    snprintf(path, sizeof path, "/proc/%d/stat", pid);
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return 0;
+    size_t n = fread(st, 1, sizeof st - 1, f);
+    fclose(f);
+    st[n] = 0;
+    char *c = strrchr(st, ')');
+    return c && c[1] == ' ' && c[2] != 'Z';
+}
+
+/* Tell a running boot animation to finish and wait for it to let go of the
+ * screen. Returns 1 if one was running. */
+static __attribute__((unused)) int boot_handoff(void)
+{
+    FILE *f = fopen(BOOT_PID, "r");
+    if (!f)
+        return 0;
+    int pid = 0;
+    if (fscanf(f, "%d", &pid) != 1)
+        pid = 0;
+    fclose(f);
+    f = fopen(BOOT_DONE, "w");
+    if (f)
+        fclose(f);
+    int ran = pid > 0 && boot_alive(pid);
+    for (int i = 0; ran && i < 150 && boot_alive(pid); i++)
+        usleep(10000);
+    if (ran && boot_alive(pid))
+        kill(pid, SIGKILL);
+    unlink(BOOT_PID);
+    return ran;
+}
+
+static int run_bootanim(void)
+{
+    prctl(PR_SET_NAME, "sleek-boot", 0, 0, 0);
+    FILE *f = fopen(BOOT_PID, "w");
+    if (f) {
+        fprintf(f, "%d\n", (int)getpid());
+        fclose(f);
+    }
+    Uint32 t0 = SDL_GetTicks(), last = 0, done_at = 0;
+    float target = 0.05f, v = 0;
+    for (;;) {
+        Uint32 now = SDL_GetTicks();
+        SDL_Event e;
+        while (SDL_PollEvent(&e))
+            ;
+        if (now - last >= 100) {
+            last = now;
+            char buf[16];
+            FILE *p = fopen(BOOT_PROGRESS, "r");
+            if (p) {
+                if (fgets(buf, sizeof buf, p)) {
+                    float n = clampf(atoi(buf) / 100.0f, 0, 1);
+                    if (n > target)
+                        target = n;
+                }
+                fclose(p);
+            }
+            if (!done_at && access(BOOT_DONE, F_OK) == 0)
+                done_at = now;
+        }
+        /* Creep a little past the last step so the bar never looks stuck. */
+        float goal = done_at ? 1 : target + 0.1f;
+        if (!done_at && goal > 0.95f)
+            goal = 0.95f;
+        v += (goal - v) * (done_at ? 0.25f : 0.04f);
+        float t = (float)(now - t0);
+        SDL_SetRenderDrawColor(R, C_BG.r, C_BG.g, C_BG.b, 255);
+        SDL_RenderClear(R);
+        gfx_frame();
+        draw_intro_text(ease_out(t / 550), ease_out((t - 350) / 550), 1);
+        draw_boot_bar(v, ease_out((t - 450) / 400));
+        SDL_RenderPresent(R);
+        if ((done_at && (v > 0.995f || now - done_at > 600)) || now - t0 > 30000)
+            break;
+        SDL_Delay(4);
+    }
+    unlink(BOOT_PID);
+    return 0;
 }
 
 static void render(Uint32 now)
@@ -3208,19 +3318,27 @@ int main(int argc, char **argv)
         if (!strcmp(argv[i], "--script")) script_path = argv[++i];
         else if (!strcmp(argv[i], "--record")) record_path = argv[++i];
     }
-    for (int i = 1; i < argc; i++)
+    for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--intro")) intro_on = 1;
-    playtime_close_session();
+        else if (!strcmp(argv[i], "--bootanim")) bootanim = 1;
+        else if (!strcmp(argv[i], "--bootbar")) intro_on = intro_bar = 1;
+    }
+    if (!bootanim)
+        playtime_close_session();
 #else
-    (void)argc;
-    (void)argv;
-    playtime_close_session();
-    if (resume_pending())
-        return 0;
-    if (access(INTRO_FLAG, F_OK) != 0) {
-        FILE *f = fopen(INTRO_FLAG, "w");
-        if (f) fclose(f);
-        intro_on = 1;
+    for (int i = 1; i < argc; i++)
+        if (!strcmp(argv[i], "--bootanim")) bootanim = 1;
+    if (!bootanim) {
+        int handed = boot_handoff();
+        playtime_close_session();
+        if (resume_pending())
+            return 0;
+        if (access(INTRO_FLAG, F_OK) != 0) {
+            FILE *f = fopen(INTRO_FLAG, "w");
+            if (f) fclose(f);
+            intro_on = 1;
+            intro_bar = handed;
+        }
     }
 #endif
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
@@ -3251,9 +3369,17 @@ int main(int argc, char **argv)
     if (icons_init(R, icondir) != 0)
         return 1;
 
+    if (bootanim)
+        return run_bootanim();
+
     /* First frame before the SD card scan so the screen is never stale. */
     SDL_SetRenderDrawColor(R, 0, 0, 0, 255);
     SDL_RenderClear(R);
+    if (intro_bar) {
+        gfx_frame();
+        draw_intro_text(1, 1, 1);
+        draw_boot_bar(1, 1);
+    }
     SDL_RenderPresent(R);
 
     int evfd = input_open();
@@ -3328,7 +3454,7 @@ int main(int argc, char **argv)
         if (intro_on) {
             if (!intro_started) {
                 intro_started = 1;
-                intro_t0 = now;
+                intro_t0 = now - (intro_bar ? 1000 : 0);
             }
             if (nb > 0 && (Sint32)(now - intro_t0) < INTRO_OUT_MS)
                 intro_t0 = now - INTRO_OUT_MS;
