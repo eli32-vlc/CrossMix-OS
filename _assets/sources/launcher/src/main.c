@@ -160,7 +160,7 @@ static struct {
 enum { R_SLIDER, R_SWITCH, R_CHOICE, R_INFO, R_PICK, R_LINK, R_ACTION };
 enum { SRC_NONE, SRC_PREF, SRC_DISP, SRC_SCRAPER, SRC_FN, SRC_NAS };
 enum { F_DISPLAY, F_SOUND, F_CONTROLS, F_TIME, F_TZ, F_HOTSPOT, F_SSH, F_ABOUT,
-       F_LANG, F_SCRAPER, F_MEDIA, F_REGION, F_BOOTLOGO, F_NAS, F_NAS_SERVER, F_NAS_BROWSE, F_NAS_DEST, F_MAC };
+       F_LANG, F_SCRAPER, F_MEDIA, F_REGION, F_NAS, F_NAS_SERVER, F_NAS_BROWSE, F_NAS_DEST, F_MAC };
 static const char *FORM_TITLES[] = {"Display", "Sound", "Controls", "Date & Time", "Time Zone", "Hotspot",
                                     "SSH", "About", "Language", "Scraper", "Media Type", "Region",
                                     "Boot Logo", "NAS", "Server", "Browse", "Download To", "MAC Clone"};
@@ -650,7 +650,7 @@ static int app_form(const Item *it)
 {
     const char *b = strrchr(it->path, '/');
     b = b ? b + 1 : it->path;
-    return !strcmp(b, "Scraper") ? F_SCRAPER : !strcmp(b, "BootLogo") ? F_BOOTLOGO : !strcmp(b, "NAS") ? F_NAS : -1;
+    return !strcmp(b, "Scraper") ? F_SCRAPER : !strcmp(b, "NAS") ? F_NAS : -1;
 }
 
 static void activate(Uint32 now)
@@ -1516,29 +1516,6 @@ static void build_region(void)
     qsort(fm.v, (size_t)fm.n, sizeof(Row), row_cmp);
 }
 
-static void build_bootlogo(void)
-{
-    char *dir = strfmt("%s/Apps/BootLogo/Images_1280x720", sd_root()), **v;
-    int n = dir_names(dir, 0, &v);
-    for (int i = 0; i < n; i++) {
-        if (!ends_with(v[i], ".bmp"))
-            continue;
-        char label[96];
-        snprintf(label, sizeof label, "%.*s", (int)(strlen(v[i]) - 4), v[i]);
-        Row *r = row_add(R_PICK, 0, !strncmp(label, "- ", 2) ? label + 2 : label);
-        r->arg = strfmt("%s/%s", dir, v[i]);
-        char *thumb = strfmt("%s/Apps/BootLogo/Thumbnails/%s.png", sd_root(), label);
-        if (access(thumb, R_OK) == 0) {
-            r->img = thumb;
-        } else {
-            free(thumb);
-            r->img = strdup(r->arg);
-        }
-    }
-    names_free(v, n);
-    free(dir);
-}
-
 static const char *nas_arg_path(const char *arg, int *srv)
 {
     *srv = atoi(arg);
@@ -1694,7 +1671,7 @@ static void form_build(int keep)
     for (int i = 0; i < old_n && i < 64; i++)
         old[i] = fm.v[i].s;
     rows_free();
-    fm.art = fm.form == F_BOOTLOGO;
+    fm.art = 0;
     switch (fm.form) {
     case F_DISPLAY:
         for (int i = 0; i < DISP_COUNT; i++) {
@@ -1796,7 +1773,6 @@ static void form_build(int keep)
     case F_SCRAPER: build_scraper(); break;
     case F_MEDIA: build_media(); break;
     case F_REGION: build_region(); break;
-    case F_BOOTLOGO: build_bootlogo(); break;
     default: break;
     }
     for (int i = 0; i < fm.n; i++) {
@@ -1923,17 +1899,6 @@ static void row_pick(Row *r, Uint32 now)
         }
         break;
     }
-    case F_BOOTLOGO: {
-        char *script = strfmt("%s/Emus/_BootLogo/launch.sh", sd_root());
-        rc = launch_tool(script, r->arg);
-        free(script);
-        if (rc == 0) {
-            start_exit();
-            return;
-        }
-        snprintf(sysmsg, sizeof sysmsg, "Could not start flashing");
-        break;
-    }
     default: break;
     }
     if (rc != 0) {
@@ -2050,7 +2015,7 @@ static void form_handle(Button b, Uint32 now)
                 show_toast(sysmsg, now);
             form_build(1);
         } else if (r->kind == R_PICK) {
-            if (!r->checked || fm.form == F_BOOTLOGO)
+            if (!r->checked)
                 row_pick(r, now);
         } else if (r->kind == R_LINK) {
             form_push(r->id, r->arg);
@@ -2715,7 +2680,7 @@ static void draw_form(void)
     }
     draw_text(F_TITLE, title, x, 96, CA(C_LABEL), ALIGN_LEFT, 900);
     if (fm.n == 0) {
-        draw_empty(fm.form == F_BOOTLOGO ? "No boot logos found" : fm.form == F_NAS_BROWSE ? "This folder is empty"
+        draw_empty(fm.form == F_NAS_BROWSE ? "This folder is empty"
                    : fm.form == F_NAS_DEST ? "No game systems found" : "Nothing here");
     } else {
         SDL_Rect clip = {0, CONTENT_Y - 8, W, CONTENT_H + 16};
@@ -2803,8 +2768,7 @@ static void draw_form(void)
         break;
     }
     case R_PICK:
-        if (fm.form == F_BOOTLOGO) draw_hint(&hx, "A", "Flash");
-        else if (fm.form == F_NAS_DEST) draw_hint(&hx, "A", "Download Here");
+        if (fm.form == F_NAS_DEST) draw_hint(&hx, "A", "Download Here");
         else if (!r->checked) draw_hint(&hx, "A", "Select");
         break;
     default: break;

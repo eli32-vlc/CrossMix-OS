@@ -182,20 +182,6 @@ if [ "$version" != "$FW_patched_version" ]; then
 
     # Displaying only Emulators with roms
     /mnt/SDCARD/Apps/EmuCleaner/launch.sh -s
-
-    ################ Flash boot logo ################
-    if [ "$CrossMix_Update" = "0" ]; then
-
-        read -r Current_device </etc/trimui_device.txt
-
-        if [ "$Current_device" = "tsp" ]; then
-            src_dir="/mnt/SDCARD/Apps/BootLogo/Images_1280x720"
-        else
-            src_dir="/mnt/SDCARD/Apps/BootLogo/Images_1024x768"
-        fi
-
-        "/mnt/SDCARD/Emus/_BootLogo/launch.sh" "$src_dir/- Sleek.bmp" && touch /mnt/SDCARD/System/etc/sleek_bootlogo_done
-    fi
 fi
 
 ######################### CrossMix-OS at each boot #########################
@@ -230,17 +216,7 @@ done
 
 hostname "TSP"
 
-# Boot logo: black, so the Sleek animation is the only boot screen. Flashed once.
-if [ ! -f /mnt/SDCARD/System/etc/sleek_bootlogo_done ]; then
-    (
-        read -r dev </etc/trimui_device.txt
-        rev=$(grep 'DISTRIB_DESCRIPTION' /etc/openwrt_release | cut -d '.' -f 3)
-        dir=/mnt/SDCARD/Apps/BootLogo/Images_1024x768
-        if [ "$dev" = tsp ]; then
-            dir=/mnt/SDCARD/Apps/BootLogo/Images_1280x720
-            [ "$rev" -gt 20240413 ] && [ "$rev" -lt 20250505 ] && exit 0
-        fi
-        "/mnt/SDCARD/Emus/_BootLogo/launch.sh" "$dir/- Sleek.bmp" && touch /mnt/SDCARD/System/etc/sleek_bootlogo_done
-    ) &
-fi
+# Boot logo: black, so the launcher intro is the only boot screen. Flashed once.
+[ -f /mnt/SDCARD/System/etc/sleek_bootlogo_done ] ||
+    { /mnt/SDCARD/System/usr/trimui/scripts/flash_bootlogo.sh && touch /mnt/SDCARD/System/etc/sleek_bootlogo_done; } &
 
