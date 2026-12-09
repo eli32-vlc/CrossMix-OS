@@ -21,8 +21,6 @@ eval $(
         "' "/mnt/SDCARD/System/etc/crossmix.json"
 )
 
-echo 60 >/tmp/sleek_boot_progress
-
 # --- Functions ---
 start_thd_listener() {
 	(
@@ -210,5 +208,3 @@ wifi_value=$(/usr/trimui/bin/systemval wifi)
 if [ "$wifi_value" -eq 1 ]; then
 	wifi_workaround &
 fi
-
-echo 90 >/tmp/sleek_boot_progress

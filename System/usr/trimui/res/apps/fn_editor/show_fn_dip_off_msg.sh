@@ -1,5 +1,9 @@
 #!/bin/sh
 PATH="/mnt/SDCARD/System/bin:$PATH"
+
+# The firmware reports the FN switch at boot: stay quiet until the launcher has been up 3 s.
+flag=/tmp/sleek_intro_shown
+[ -f "$flag" ] && [ $(($(date +%s) - $(stat -c %Y "$flag"))) -ge 3 ] || exit 0
 SCENE_DIR="/usr/trimui/scene"
 SCRIPT_JSON="/usr/trimui/apps/fn_editor/scripts.json"
 

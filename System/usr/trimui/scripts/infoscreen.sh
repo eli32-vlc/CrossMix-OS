@@ -2,8 +2,6 @@
 if [ -f "/tmp/infoscreen_disabled" ]; then
     exit
 fi
-# The Sleek boot animation holds the screen: stop it so this message shows.
-[ -f /tmp/sleek_bootanim.pid ] && kill "$(cat /tmp/sleek_bootanim.pid)" 2>/dev/null
 
 # Function to display usage
 usage() {

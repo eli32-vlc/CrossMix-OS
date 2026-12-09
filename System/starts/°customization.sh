@@ -7,16 +7,12 @@ if [ ! -f "$Current_bg" ]; then
     Current_bg="/mnt/SDCARD/trimui/res/skin/transparent.png"
 fi
 
-################ Sleek boot animation ################
+################ CrossMix-OS Version ################
 
 version=
 IFS= read -r version </mnt/SDCARD/System/usr/trimui/crossmix-version.txt
 FW_patched_version=
 IFS= read -r FW_patched_version </usr/trimui/crossmix-version.txt
-rm -f /tmp/sleek_boot_done /tmp/sleek_bootanim.pid
-echo 15 >/tmp/sleek_boot_progress
-# The launcher finishes the animation. An update shows its own messages instead.
-[ "$version" = "$FW_patched_version" ] && /mnt/SDCARD/trimui/app/MainUI --bootanim &
 
 ################ CrossMix-OS internal storage Customization ################
 
@@ -214,6 +210,9 @@ sleek_sync() {
     [ -f "$2" ] && ! cmp -s "$1" "$2" && cp "$1" "$2"
 }
 sleek_sync /mnt/SDCARD/System/usr/trimui/bin/kill_apps.sh /usr/trimui/bin/kill_apps.sh
+for f in show_fn_dip_on_msg.sh show_fn_dip_off_msg.sh; do
+    sleek_sync "/mnt/SDCARD/System/usr/trimui/res/apps/fn_editor/$f" "/usr/trimui/apps/fn_editor/$f"
+done
 (cd /mnt/SDCARD/System/usr/trimui/res/osd && find . -type f) | while read -r f; do
     sleek_sync "/mnt/SDCARD/System/usr/trimui/res/osd/$f" "/usr/trimui/osd/$f"
 done
@@ -245,4 +244,3 @@ if [ ! -f /mnt/SDCARD/System/etc/sleek_bootlogo_done ]; then
     ) &
 fi
 
-echo 45 >/tmp/sleek_boot_progress
