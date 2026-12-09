@@ -87,6 +87,10 @@ const char *sys_path(const char *path);
 int sys_about(char (*label)[32], char (*value)[96], int max);
 int ssh_set_root_password(char *msg, size_t n);
 void ssh_root_password(char *out, size_t n);
+void wifi_mac(char *out, size_t n);
+int wifi_mac_cloned(char *out, size_t n);
+int wifi_mac_set(const char *mac, char *msg, size_t n);
+int wifi_mac_restore(char *msg, size_t n);
 /* FN switch actions from the Fnkey app's scripts.json; on = runs when FN flips. */
 int fn_actions(char (*name)[48], char (*file)[64], int *on, int max);
 int fn_set(const char *file, int on, char *msg, size_t n);

@@ -158,10 +158,10 @@ static struct {
 enum { R_SLIDER, R_SWITCH, R_CHOICE, R_INFO, R_PICK, R_LINK, R_ACTION };
 enum { SRC_NONE, SRC_PREF, SRC_DISP, SRC_SCRAPER, SRC_FN, SRC_NAS };
 enum { F_DISPLAY, F_SOUND, F_CONTROLS, F_TIME, F_TZ, F_HOTSPOT, F_SSH, F_ABOUT,
-       F_LANG, F_SCRAPER, F_MEDIA, F_REGION, F_BOOTLOGO, F_NAS, F_NAS_SERVER, F_NAS_BROWSE, F_NAS_DEST };
+       F_LANG, F_SCRAPER, F_MEDIA, F_REGION, F_BOOTLOGO, F_NAS, F_NAS_SERVER, F_NAS_BROWSE, F_NAS_DEST, F_MAC };
 static const char *FORM_TITLES[] = {"Display", "Sound", "Controls", "Date & Time", "Time Zone", "Hotspot",
                                     "SSH", "About", "Language", "Scraper", "Media Type", "Region",
-                                    "Boot Logo", "NAS", "Server", "Browse", "Download To"};
+                                    "Boot Logo", "NAS", "Server", "Browse", "Download To", "MAC Clone"};
 static const int DIM_OPTS[] = {120, 300, 600, 900, 1800, DIM_NEVER};
 static const char *const DIM_NAMES[] = {"2 minutes", "5 minutes", "10 minutes", "15 minutes", "30 minutes", "Never"};
 typedef struct {
@@ -190,6 +190,7 @@ static void form_open(int form, Uint32 now);
 static struct {
     int open, set, shown;   /* set: 1 lower case, 2 upper case, 3 symbols */
     int field, srv;         /* field >= 0: editing NAS server srv instead of Wi-Fi */
+    int mac;                /* editing the Wi-Fi MAC clone */
     WifiNet net;
     char pw[256];
     Spring a;
@@ -629,7 +630,7 @@ static int is_system_tools(const Item *app)
 
 static const struct { const char *path; int form; } SETTINGS_FORMS[] = {
     {"@display", F_DISPLAY}, {"@sound", F_SOUND}, {"@controls", F_CONTROLS},
-    {"@lang", F_LANG}, {"@time", F_TIME}, {"@hotspot", F_HOTSPOT}, {"@ssh", F_SSH}, {"@about", F_ABOUT}};
+    {"@lang", F_LANG}, {"@time", F_TIME}, {"@hotspot", F_HOTSPOT}, {"@ssh", F_SSH}, {"@mac", F_MAC}, {"@about", F_ABOUT}};
 
 static void settings_page(const char *path, Uint32 now)
 {
@@ -1127,6 +1128,7 @@ static void pw_show(void)
 static void pw_open(const WifiNet *net)
 {
     pw.field = -1;
+    pw.mac = 0;
     pw.net = *net;
     pw.pw[0] = 0;
     pw.shown = 0;
@@ -1150,9 +1152,23 @@ static void nas_edit_open(int srv, int field)
     size_t cap;
     memset(&pw.net, 0, sizeof pw.net);
     pw.field = field;
+    pw.mac = 0;
     pw.srv = srv;
     snprintf(pw.pw, sizeof pw.pw, "%s", nas_field(&nas[srv], field, &cap));
     pw.shown = field != 3;
+    pw_show();
+}
+
+static void mac_edit_open(void)
+{
+    memset(&pw.net, 0, sizeof pw.net);
+    pw.field = -1;
+    pw.mac = 1;
+    pw.shown = 1;
+    char cur[32];
+    if (!wifi_mac_cloned(cur, sizeof cur))
+        cur[0] = 0;
+    snprintf(pw.pw, sizeof pw.pw, "%s", cur);
     pw_show();
 }
 
@@ -1191,7 +1207,15 @@ static void pw_handle(Button b, Uint32 now)
     case PAD_SELECT: pw.shown = !pw.shown; break;
     case PAD_B: pw_close(); break;
     case PAD_START:
-        if (pw.field >= 0) {
+        if (pw.mac) {
+            if (wifi_mac_set(pw.pw, sysmsg, sizeof sysmsg) == 0) {
+                pw_close();
+                show_toast("Wi-Fi is reconnecting with the new MAC", now);
+                form_build(1);
+            } else {
+                show_toast(sysmsg, now);
+            }
+        } else if (pw.field >= 0) {
             size_t cap;
             char *dst = nas_field(&nas[pw.srv], pw.field, &cap);
             snprintf(dst, cap, "%s", pw.pw);
@@ -1744,6 +1768,20 @@ static void form_build(int keep)
             }
         }
         break;
+    case F_MAC: {
+        char cur[32], cl[32];
+        wifi_mac(cur, sizeof cur);
+        int on = wifi_mac_cloned(cl, sizeof cl);
+        row_info(ICON_WIFI + 1, "Current MAC", cur[0] ? cur : "Unavailable");
+        row_info(ICON_INFO + 1, "Status", on ? "Cloned" : "Real MAC");
+        Row *r = row_add(R_ACTION, ICON_KEY_ROUND + 1, on ? "Change cloned MAC" : "Clone a MAC");
+        r->arg = strdup("@maccl");
+        if (on) {
+            r = row_add(R_ACTION, ICON_ROTATE_CCW + 1, "Restore real MAC");
+            r->arg = strdup("@macrestore");
+        }
+        break;
+    }
     case F_ABOUT: {
         char label[12][32], value[12][96];
         static const IconId icons[] = {ICON_INFO, ICON_INFO, ICON_INFO, ICON_SMARTPHONE, ICON_INFO, ICON_CPU, ICON_MEMORY, ICON_HARD_DRIVE, ICON_WIFI, ICON_TERMINAL};
@@ -2019,6 +2057,14 @@ static void form_handle(Button b, Uint32 now)
                 show_toast(sysmsg, now);
             else
                 show_toast("Root password is now 1234", now);
+            form_build(1);
+        } else if (r->kind == R_ACTION && r->arg && !strcmp(r->arg, "@maccl")) {
+            mac_edit_open();
+        } else if (r->kind == R_ACTION && r->arg && !strcmp(r->arg, "@macrestore")) {
+            if (wifi_mac_restore(sysmsg, sizeof sysmsg) != 0)
+                show_toast(sysmsg, now);
+            else
+                show_toast("Wi-Fi is reconnecting with the real MAC", now);
             form_build(1);
         } else if (r->kind == R_ACTION && r->arg && !strncmp(r->arg, "@nas", 4)) {
             nas_action(r, now);
@@ -2877,15 +2923,15 @@ static void draw_password(void)
     if (n)
         draw_text(F_BODY, vis, fx + 20, ty, CA(C_LABEL), ALIGN_LEFT, maxw);
     else
-        draw_text(F_BODY, pw.field < 0 ? "Password" : pw.field == 1 ? (nas[pw.srv].type == NAS_SMB ? "192.168.1.10/share" : "https://nas.local:5006/roms")
+        draw_text(F_BODY, pw.mac ? "AA:BB:CC:DD:EE:FF" : pw.field < 0 ? "Password" : pw.field == 1 ? (nas[pw.srv].type == NAS_SMB ? "192.168.1.10/share" : "https://nas.local:5006/roms")
                           : NAS_FIELDS[pw.field], fx + 20, ty, CA(C_TER), ALIGN_LEFT, 0);
-    draw_text(F_SMALL, pw.field < 0 ? pw.net.ssid : NAS_FIELDS[pw.field], fx + fw - 20, 114 - font_height(F_SMALL) / 2.0f, CA(C_SECOND), ALIGN_RIGHT, (int)fw / 2);
+    draw_text(F_SMALL, pw.mac ? "MAC address" : pw.field < 0 ? pw.net.ssid : NAS_FIELDS[pw.field], fx + fw - 20, 114 - font_height(F_SMALL) / 2.0f, CA(C_SECOND), ALIGN_RIGHT, (int)fw / 2);
     float cx = fx + 20 + (n ? text_width(F_BODY, vis) + 2 : 0);
     if (SDL_GetTicks() % 1000 < 500)
         fill_rrect(cx, 100, 3, 28, 1.5f, CA(C_ACCENT));
     draw_keyboard(1);
     float hx = W - MARGIN;
-    draw_hint(&hx, "START", pw.field < 0 ? "Join" : "Save");
+    draw_hint(&hx, "START", pw.field < 0 && !pw.mac ? "Join" : "Save");
     draw_hint(&hx, "SELECT", pw.shown ? "Hide" : "Show");
     draw_hint(&hx, "Y", pw.set == 1 ? "ABC" : pw.set == 2 ? "#+=" : "abc");
     draw_hint(&hx, "X", "Delete");
@@ -3127,6 +3173,7 @@ static void settings_build(void)
     settings_add("Bluetooth", "@bt", ICON_BLUETOOTH);
     settings_add("Hotspot", "@hotspot", ICON_RADIO_TOWER);
     settings_add("SSH", "@ssh", ICON_TERMINAL);
+    settings_add("MAC Clone", "@mac", ICON_WIFI);
     settings_add("Display", "@display", ICON_MONITOR);
     settings_add("Sound", "@sound", ICON_VOLUME);
     settings_add("Controls", "@controls", ICON_JOYSTICK);

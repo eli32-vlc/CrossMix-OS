@@ -467,6 +467,92 @@ int ssh_set_root_password(char *msg, size_t n)
     return sh_bg("echo 'root:1234' | chpasswd", msg, n);
 }
 
+/* ---- Wi-Fi MAC clone (pass a captive portal with a device's MAC) ---- */
+#define MAC_FILE "System/etc/sleek_mac.txt"
+#define MAC_ORIG_FILE "System/etc/sleek_mac_orig.txt"
+
+void wifi_mac(char *out, size_t n)
+{
+    read_line(P("/sys/class/net/wlan0/address"), out, n);
+    for (char *c = out; *c; c++)
+        *c = (char)toupper((unsigned char)*c);
+}
+
+int wifi_mac_cloned(char *out, size_t n)
+{
+    char *p = sd_file(MAC_FILE);
+    read_line(p, out, n);
+    free(p);
+    for (char *c = out; *c; c++)
+        *c = (char)toupper((unsigned char)*c);
+    return out[0] != 0;
+}
+
+static int wifi_apply_mac(const char *mac, char *msg, size_t n)
+{
+    char cmd[512];
+    snprintf(cmd, sizeof cmd,
+             "killall -15 wpa_supplicant 2>/dev/null; killall -9 udhcpc 2>/dev/null; "
+             "rm -rf /etc/wifi/sockets/wlan0 2>/dev/null; sleep 1; "
+             "ifconfig wlan0 down; ifconfig wlan0 hw ether %s; ifconfig wlan0 up; "
+             "wpa_supplicant -B -D nl80211 -i wlan0 -c /etc/wifi/wpa_supplicant.conf -O /etc/wifi/sockets; "
+             "sleep 1; udhcpc -i wlan0 &",
+             mac);
+    return sh_bg(cmd, msg, n);
+}
+
+int wifi_mac_set(const char *mac, char *msg, size_t n)
+{
+    char norm[18];
+    size_t j = 0;
+    for (const char *c = mac; *c && j < sizeof norm - 1; c++)
+        if (isxdigit((unsigned char)*c) || *c == ':')
+            norm[j++] = (char)tolower((unsigned char)*c);
+    norm[j] = 0;
+    if (j != 17 || norm[2] != ':' || norm[5] != ':' || norm[8] != ':' || norm[11] != ':' || norm[14] != ':') {
+        say(msg, n, "Enter a MAC like AA:BB:CC:DD:EE:FF");
+        return -1;
+    }
+    char *orig = sd_file(MAC_ORIG_FILE);
+    char saved[18];
+    read_line(orig, saved, sizeof saved);
+    if (!saved[0]) {
+        char cur[18], line[20];
+        wifi_mac(cur, sizeof cur);
+        if (cur[0]) {
+            snprintf(line, sizeof line, "%s\n", cur);
+            write_atomic(orig, line, strlen(line));
+        }
+    }
+    free(orig);
+    char *p = sd_file(MAC_FILE);
+    char line[20];
+    snprintf(line, sizeof line, "%s\n", norm);
+    int r = write_atomic(p, line, strlen(line));
+    free(p);
+    if (r != 0) {
+        say(msg, n, "Could not save the MAC: %s", strerror(errno));
+        return -1;
+    }
+    return wifi_apply_mac(norm, msg, n);
+}
+
+int wifi_mac_restore(char *msg, size_t n)
+{
+    char *orig = sd_file(MAC_ORIG_FILE);
+    char saved[18];
+    read_line(orig, saved, sizeof saved);
+    free(orig);
+    char *p = sd_file(MAC_FILE);
+    unlink(p);
+    free(p);
+    if (!saved[0]) {
+        say(msg, n, "No saved MAC to restore");
+        return -1;
+    }
+    return wifi_apply_mac(saved, msg, n);
+}
+
 /* ---- FN switch: the stock Fnkey app runs every script in /usr/trimui/scene
  * with 1 or 0 when the switch flips (trimui_scened -> scene.sh). ---- */
 

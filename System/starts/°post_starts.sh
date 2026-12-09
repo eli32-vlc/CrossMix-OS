@@ -182,6 +182,26 @@ if [ ! -f "/mnt/SDCARD/trimui/app/cmd_to_run.sh" ]; then
 	fi
 fi
 
+# MAC Clone (Settings): reapply the cloned Wi-Fi MAC after boot.
+if [ -s /mnt/SDCARD/System/etc/sleek_mac.txt ]; then
+	(
+		sleep 5
+		mac=$(cat /mnt/SDCARD/System/etc/sleek_mac.txt)
+		[ "$(cat /sys/class/net/wlan0/address 2>/dev/null)" = "$mac" ] && exit 0
+		killall -15 wpa_supplicant 2>/dev/null
+		killall -9 udhcpc 2>/dev/null
+		rm -rf /etc/wifi/sockets/wlan0
+		sleep 1
+		ifconfig wlan0 down
+		ifconfig wlan0 hw ether "$mac"
+		ifconfig wlan0 up
+		[ "$(/usr/trimui/bin/systemval wifi)" = "1" ] || exit 0
+		wpa_supplicant -B -D nl80211 -i wlan0 -c /etc/wifi/wpa_supplicant.conf -O /etc/wifi/sockets
+		sleep 1
+		udhcpc -i wlan0 &
+	) &
+fi
+
 pgrep -f wifi_wake_watch.sh >/dev/null || /mnt/SDCARD/System/usr/trimui/scripts/wifi_wake_watch.sh &
 
 wifi_value=$(/usr/trimui/bin/systemval wifi)
