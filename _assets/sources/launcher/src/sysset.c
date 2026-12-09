@@ -756,6 +756,10 @@ int sys_about(char (*label)[32], char (*value)[96], int max)
         human((double)vf.f_bavail * vf.f_frsize, b, sizeof b);
         ROW("SD card", "%s, %s free", a, b);
     }
+    read_line(P("/sys/class/net/wlan0/address"), a, sizeof a);
+    for (char *c = a; *c; c++)
+        *c = (char)toupper((unsigned char)*c);
+    ROW("Wi-Fi MAC address", "%s", a[0] ? a : "Unavailable");
     read_line(P("/proc/version"), line, sizeof line);
     if (sscanf(line, "Linux version %39s", a) == 1)
         ROW("Kernel", "%s", a);

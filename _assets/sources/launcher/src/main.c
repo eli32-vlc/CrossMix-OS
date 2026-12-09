@@ -1746,7 +1746,7 @@ static void form_build(int keep)
         break;
     case F_ABOUT: {
         char label[12][32], value[12][96];
-        static const IconId icons[] = {ICON_INFO, ICON_INFO, ICON_INFO, ICON_SMARTPHONE, ICON_INFO, ICON_CPU, ICON_MEMORY, ICON_HARD_DRIVE, ICON_TERMINAL};
+        static const IconId icons[] = {ICON_INFO, ICON_INFO, ICON_INFO, ICON_SMARTPHONE, ICON_INFO, ICON_CPU, ICON_MEMORY, ICON_HARD_DRIVE, ICON_WIFI, ICON_TERMINAL};
         int n = sys_about(label, value, 12);
         for (int i = 0; i < n; i++)
             row_info(i < (int)(sizeof icons / sizeof icons[0]) ? (int)icons[i] + 1 : 0, label[i], value[i]);
